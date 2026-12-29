@@ -22,6 +22,7 @@ import {
   formatContextJson,
   formatContextJsonBlock,
   neutralizeMarkdownFences,
+  sanitizeContextJsonString,
   selectInboundHistoryContext,
 } from "./channel-prompt-context.js";
 import { resolvePromptHistoryLimit } from "./history-limit.js";
@@ -690,27 +691,37 @@ export function buildInboundUserContext(
       is_quote: ctx.ReplyToIsQuote === true ? true : undefined,
     };
     const formatReply = (body?: string, quotedContext?: typeof replyToStructuredContext) => {
-      const structuredContext: NonNullable<typeof quotedContext> = [];
-      const imageDescriptions: string[] = [];
-      for (const entry of quotedContext ?? []) {
-        if (
+      const imagePayloads = new Set<object>(
+        quotedContext?.flatMap((entry) =>
           entry.source === "openclaw" &&
           entry.type === "image-understanding" &&
+          isRecord(entry.payload) &&
           typeof entry.payload.text === "string"
-        ) {
-          imageDescriptions.push(neutralizeMarkdownFences(entry.payload.text));
-        } else {
-          structuredContext.push(entry);
-        }
+            ? [entry.payload]
+            : [],
+        ),
+      );
+      const payload = {
+        ...metadata,
+        body: body || undefined,
+        structured_context: quotedContext?.length ? quotedContext : undefined,
+      };
+      if (imagePayloads.size === 0) {
+        return formatContextJsonBlock(label, payload);
       }
       return [
-        formatContextJsonBlock(label, {
-          ...metadata,
-          body: body || undefined,
-          structured_context: structuredContext.length ? structuredContext : undefined,
+        label,
+        "```json",
+        JSON.stringify(payload, function (this: object, key: string, value: unknown) {
+          if (typeof value !== "string") {
+            return value;
+          }
+          return key === "text" && imagePayloads.has(this)
+            ? neutralizeMarkdownFences(value)
+            : sanitizeContextJsonString(value);
         }),
-        ...imageDescriptions,
-      ].join("\n\n");
+        "```",
+      ].join("\n");
     };
     const original = formatReply(replyToBody, replyToStructuredContext);
     const target = pending?.replyTarget;

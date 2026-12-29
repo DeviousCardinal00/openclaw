@@ -2,6 +2,7 @@ import {
   isSessionIdentityPending,
   resolveSessionIdentityFromMeta,
 } from "@openclaw/acp-core/runtime/session-identity";
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalLowercaseString,
@@ -549,6 +550,7 @@ export async function tryDispatchAcpReplyCore(
       params.ctx.ReplyToStructuredContext?.flatMap((entry) =>
         entry.source === "openclaw" &&
         entry.type === "image-understanding" &&
+        isRecord(entry.payload) &&
         typeof entry.payload.text === "string"
           ? [entry.payload.text]
           : [],

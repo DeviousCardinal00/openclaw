@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createDeferred } from "../../test/helpers/promise.js";
 import "../test-utils/prepare-compiled-subprocesses.js";
 import { buildInboundUserContext } from "../auto-reply/reply/inbound-meta.js";
+import { createQueueTestRun } from "../auto-reply/reply/queue.test-helpers.js";
+import { consumePendingGroupHistory } from "../auto-reply/reply/queue/ambient-context.js";
 import type { MsgContext } from "../auto-reply/templating.js";
 import { isTranscriptCommand } from "../auto-reply/transcript-command.js";
 import type {
@@ -505,9 +507,16 @@ describe("applyMediaUnderstanding", () => {
     async (outcome) => {
       const descriptionTail = " The bicycle has a brass bell.";
       const description =
-        "A blue bicycle. ".repeat(160).slice(0, 2500 - descriptionTail.length) + descriptionTail;
+        "A blue bicycle.\n\n".repeat(160).slice(0, 2500 - descriptionTail.length) + descriptionTail;
       const generated =
         outcome === "description" ? description : "[Image attachment could not be analyzed]";
+      const generatedMarker =
+        outcome === "description" ? "A blue bicycle" : "[Image attachment could not be analyzed]";
+      const expectGeneratedContext = (text: string | undefined) => {
+        expect(
+          text?.includes(generated) || text?.includes(JSON.stringify(generated).slice(1, -1)),
+        ).toBe(true);
+      };
       const authored = `Keep this literal: ${generated}`;
       const sender = { jid: "15550002222@s.whatsapp.net", label: "Alice" };
       const quote = {
@@ -601,24 +610,35 @@ describe("applyMediaUnderstanding", () => {
       const rendered = buildInboundUserContext(ctx, undefined, undefined, pending);
       expect(rendered.text).toContain('"message_id":"photo-1"');
       expect(rendered.text).toContain("Original caption");
-      expect(rendered.text).toContain(generated);
+      expectGeneratedContext(rendered.text);
       expect(rendered.text).not.toContain("Direct image survives");
-      const target = rendered.pendingGroupHistory!.replyTarget!;
+      const refreshQuote = () =>
+        consumePendingGroupHistory(
+          createQueueTestRun({
+            prompt: authored,
+            currentInboundContext: { text: rendered.text },
+            pendingGroupHistory: {
+              ...rendered.pendingGroupHistory!,
+              active: { readBody: (entry) => entry.body, close: () => undefined },
+            },
+          }),
+        )?.text;
 
       latest = "Updated caption";
-      const edited = target.renderEdit()?.quote;
+      const edited = refreshQuote();
       expect(edited).toContain("Updated caption");
-      expect(edited).toContain(generated);
+      expectGeneratedContext(edited);
       expect(edited).not.toContain("Original caption");
 
       latest = null;
-      const withdrawn = target.renderEdit()?.quote;
+      const withdrawn = refreshQuote();
       expect(withdrawn).toContain('"message_id":"photo-1"');
-      expect(withdrawn).not.toContain(generated);
+      expect(withdrawn).not.toContain(generatedMarker);
+      expect(withdrawn).not.toContain("Original caption");
       expect(withdrawn).not.toContain("Updated caption");
       const initiallyWithdrawn = buildInboundUserContext(ctx, undefined, undefined, pending).text;
       expect(initiallyWithdrawn).toContain('"message_id":"photo-1"');
-      expect(initiallyWithdrawn).not.toContain(generated);
+      expect(initiallyWithdrawn).not.toContain(generatedMarker);
       expect(initiallyWithdrawn).not.toContain("Original caption");
       expectSenderText();
     },
