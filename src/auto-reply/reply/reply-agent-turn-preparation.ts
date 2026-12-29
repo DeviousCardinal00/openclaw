@@ -476,8 +476,10 @@ export async function prepareReplyAgentTurn<TConfigured>(
         return generationRotated;
       };
       const previousCompactionCount = activeEntry?.compactionCount ?? 0;
-      await refreshQueuedFollowupSources(turn.queued);
-      assertAdmissionCurrent();
+      if (kind === "queued_followup") {
+        await refreshQueuedFollowupSources(turn.queued);
+        assertAdmissionCurrent();
+      }
       const releaseInput = await prepareReplySourceAdmission({
         operation,
         followupRun: turn.queued,

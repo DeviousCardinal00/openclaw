@@ -99,18 +99,6 @@ const sectionByKind = {
 export function formatMediaUnderstandingBody(params: {
   body?: string;
   outputs: MediaUnderstandingOutput[];
-  contextBlocks?: AttachmentContextBlock[];
-}): string {
-  const body = formatMediaUnderstandingSections(params);
-  const suffix = applyAttachmentMarkerBudget(params.contextBlocks ?? [])
-    .join("\n\n")
-    .trim();
-  return suffix ? [body.trim(), suffix].filter(Boolean).join("\n\n") : body;
-}
-
-function formatMediaUnderstandingSections(params: {
-  body?: string;
-  outputs: MediaUnderstandingOutput[];
 }): string {
   const outputs = params.outputs.filter((output) => output.text.trim());
   if (outputs.length === 0) {
@@ -195,11 +183,7 @@ export function renderMediaAttachmentDisposition(
   }
 }
 
-export type AttachmentContextBlock = {
-  text: string;
-  consumesMarkerBudget: boolean;
-  attachmentIndex?: number;
-};
+export type AttachmentContextBlock = { text: string; consumesMarkerBudget: boolean };
 
 export function applyAttachmentMarkerBudget(blocks: AttachmentContextBlock[]): string[] {
   const rendered: string[] = [];

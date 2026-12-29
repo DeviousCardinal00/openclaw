@@ -776,61 +776,41 @@ describe("Telegram durable ingress coalescing", () => {
     },
   );
 
-  it.for([
-    { kind: "plain", old: "Old", latest: "Latest" },
-    { kind: "named text skill", old: "/caption_demo Old", latest: "/caption_demo Latest" },
-    {
-      kind: "explicit skill reference",
-      old: "Use $caption_demo Old",
-      latest: "Use $caption_demo Latest",
-    },
-  ])(
-    "applies the latest same-second DM caption edit only to the original photo: $kind",
-    async ({ kind, old, latest }, { signal }) => {
-      const { monitor } = await createMonitor(
-        kind === "named text skill"
-          ? {
-              config: {
-                messages: { inbound: { debounceMs: 0 } },
-                channels: { telegram: { dmPolicy: "open", allowFrom: ["*"] } },
-                commands: { native: false, nativeSkills: false, text: true },
-              },
-            }
-          : {},
-      );
-      const { headDispatched, releaseHead } = holdFirstDownstreamTurn();
-      const original = photoUpdate({ updateId: 801, messageId: 1, caption: old });
-      const message = { ...original.message, media_group_id: undefined };
-      const edit = (update_id: number, caption: string, photo = message.photo) => ({
-        update_id,
-        edited_message: { ...message, edit_date: message.date, caption, photo },
-      });
-      monitor.start();
-      try {
-        await monitor.admit({ update_id: original.update_id, message });
-        await withinTest(headDispatched.promise, signal);
-        await monitor.admit(edit(803, latest));
-        await monitor.waitForIdle();
-        await monitor.admit(edit(802, "Earlier"));
-        await monitor.waitForIdle();
-        expect(downstreamTurns).toHaveBeenCalledOnce();
-        const [turn, , lifecycle] = downstreamTurns.mock.calls[0]!;
-        expect(turn.RawBody).toBe(old);
-        expect(turn.CommandSource).toBeUndefined();
-        expect(await lifecycle?.readQueuedEdit?.()).toBe(latest);
-        const replacement = photoUpdate({ updateId: 804, messageId: 2 }).message.photo;
-        await monitor.admit(edit(804, "Replacement", replacement));
-        await monitor.waitForIdle();
-        expect(await lifecycle?.readQueuedEdit?.()).toBe(old);
-        releaseHead.resolve();
-        await withinTest(monitor.waitForDeferredClaims(), signal);
-        await tombstones(801, 802, 803, 804);
-      } finally {
-        releaseHead.resolve();
-        await monitor.stop();
-      }
-    },
-  );
+  it("applies the latest same-second DM caption edit only to the original photo", async ({
+    signal,
+  }) => {
+    const { monitor } = await createMonitor();
+    const { headDispatched, releaseHead } = holdFirstDownstreamTurn();
+    const original = photoUpdate({ updateId: 801, messageId: 1, caption: "Old" });
+    const message = { ...original.message, media_group_id: undefined };
+    const edit = (update_id: number, caption: string, photo = message.photo) => ({
+      update_id,
+      edited_message: { ...message, edit_date: message.date, caption, photo },
+    });
+    monitor.start();
+    try {
+      await monitor.admit({ update_id: original.update_id, message });
+      await withinTest(headDispatched.promise, signal);
+      await monitor.admit(edit(803, "Latest"));
+      await monitor.waitForIdle();
+      await monitor.admit(edit(802, "Earlier"));
+      await monitor.waitForIdle();
+      expect(downstreamTurns).toHaveBeenCalledOnce();
+      const [turn, , lifecycle] = downstreamTurns.mock.calls[0]!;
+      expect(turn.RawBody).toBe("Old");
+      expect(await lifecycle?.readQueuedEdit?.()).toBe("Latest");
+      const replacement = photoUpdate({ updateId: 804, messageId: 2 }).message.photo;
+      await monitor.admit(edit(804, "Replacement", replacement));
+      await monitor.waitForIdle();
+      expect(await lifecycle?.readQueuedEdit?.()).toBe("Old");
+      releaseHead.resolve();
+      await withinTest(monitor.waitForDeferredClaims(), signal);
+      await tombstones(801, 802, 803, 804);
+    } finally {
+      releaseHead.resolve();
+      await monitor.stop();
+    }
+  });
 
   it("keeps a later album alive and ordered behind a slowly adopting album", async ({ signal }) => {
     const { monitor } = await createMonitor({ adoptionStallTimeoutMs: 1_000 });

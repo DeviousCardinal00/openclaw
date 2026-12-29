@@ -2,8 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  editGroupHistory,
+  groupHistoryScope,
+  type GroupHistoryEntry,
+} from "../../extensions/whatsapp/src/auto-reply/monitor/inbound-context.js";
 import { createDeferred } from "../../test/helpers/promise.js";
 import "../test-utils/prepare-compiled-subprocesses.js";
+import { buildInboundUserContext } from "../auto-reply/reply/inbound-meta.js";
 import type { MsgContext } from "../auto-reply/templating.js";
 import { isTranscriptCommand } from "../auto-reply/transcript-command.js";
 import type {
@@ -495,6 +501,123 @@ describe("applyMediaUnderstanding", () => {
       );
       if (heic) {
         expect(convertHeicToJpegMock).toHaveBeenCalledWith(content);
+      }
+    },
+  );
+
+  it.each(["description", "failed notice"] as const)(
+    "keeps a quoted image's %s with its editable WhatsApp reply target",
+    async (outcome) => {
+      const generated =
+        outcome === "description" ? "A blue bicycle" : "[Image attachment could not be analyzed]";
+      const authored = `Keep this literal: ${generated}`;
+      const sender = { jid: "15550002222@s.whatsapp.net", label: "Alice" };
+      const quote = {
+        id: "photo-1",
+        rawBody: "Original caption",
+        body: "Original caption\n<media:image>",
+        sender,
+        media: { kind: "image" as const },
+      };
+      const ctx: MsgContext = {
+        ...mediaCtx(
+          [
+            await attachment("direct.jpg", "image-bytes", "image/jpeg"),
+            {
+              ...(await attachment("quoted.jpg", "image-bytes", "image/jpeg")),
+              source: "quote",
+              messageId: "photo-1",
+            },
+          ],
+          authored,
+        ),
+        Provider: "whatsapp",
+        ChatType: "group",
+        CommandBody: authored,
+        RawBody: authored,
+        ReplyToId: quote.id,
+        ReplyToSender: sender.label,
+        ReplyToBody: quote.body,
+      };
+      const describeImage = vi.fn<NonNullable<MediaUnderstandingProvider["describeImage"]>>(
+        async ({ fileName }) => {
+          if (fileName !== "quoted.jpg") {
+            return { text: "Direct image survives" };
+          }
+          if (outcome === "failed notice") {
+            throw new Error("Image analysis failed");
+          }
+          return { text: "A blue bicycle" };
+        },
+      );
+      await applyMediaUnderstanding({
+        ctx,
+        cfg: configuredMedia([{ provider: "openai", model: "gpt-5.4", capabilities: ["image"] }], {
+          image: { enabled: true, attachments: { mode: "all", maxAttachments: 2 } },
+        }),
+        providers: imageProviders(describeImage),
+      });
+      expect(describeImage).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: "quoted.jpg" }),
+      );
+      if (outcome === "description") {
+        expect(ctx.MediaUnderstanding).toContainEqual(
+          expect.objectContaining({
+            kind: "image.description",
+            attachmentIndex: 1,
+            text: "A blue bicycle",
+          }),
+        );
+      }
+      const expectSenderText = () => {
+        expect(ctx.media).toHaveLength(2);
+        expect(ctx.CommandBody).toBe(authored);
+        expect(ctx.RawBody).toBe(authored);
+        expect(ctx.MediaUnderstandingTranscriptText).toBeUndefined();
+        for (const text of [ctx.Body, ctx.agentText, ctx.BodyForAgent]) {
+          expect(text).toContain(authored);
+          expect(text?.split(generated)).toHaveLength(2);
+          expect(text).toContain("Direct image survives");
+        }
+      };
+      expectSenderText();
+
+      const histories = new Map<string, GroupHistoryEntry[]>();
+      const scope = groupHistoryScope(histories, "group", undefined, [], [], quote);
+      const until = new AbortController();
+      scope.retainQueuedRows(() => [scope.replyTarget!.retainedEntry], until.signal);
+      const pending = { ...scope, limit: 0, rowCount: 0, includesSender: () => true };
+      try {
+        const rendered = buildInboundUserContext(ctx, undefined, undefined, pending);
+        expect(rendered.text).toContain('"message_id":"photo-1"');
+        expect(rendered.text).toContain("Original caption");
+        expect(rendered.text).toContain(generated);
+        expect(rendered.text).not.toContain("Direct image survives");
+        const target = rendered.pendingGroupHistory!.replyTarget!;
+
+        await editGroupHistory(
+          histories,
+          "group",
+          { messageId: "photo-1", sender },
+          { body: "Updated caption", structuredContext: [] },
+        );
+        const edited = target.renderEdit()?.quote;
+        expect(edited).toContain("Updated caption");
+        expect(edited).toContain(generated);
+        expect(edited).not.toContain("Original caption");
+
+        await editGroupHistory(histories, "group", { messageId: "photo-1", sender }, null);
+        const withdrawn = target.renderEdit()?.quote;
+        expect(withdrawn).toContain('"message_id":"photo-1"');
+        expect(withdrawn).not.toContain(generated);
+        expect(withdrawn).not.toContain("Updated caption");
+        const initiallyWithdrawn = buildInboundUserContext(ctx, undefined, undefined, pending).text;
+        expect(initiallyWithdrawn).toContain('"message_id":"photo-1"');
+        expect(initiallyWithdrawn).not.toContain(generated);
+        expect(initiallyWithdrawn).not.toContain("Original caption");
+        expectSenderText();
+      } finally {
+        until.abort();
       }
     },
   );

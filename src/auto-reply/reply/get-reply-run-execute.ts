@@ -315,6 +315,9 @@ export async function executePreparedReplyRun(
   const ctxMediaForPersistence = ctx.media ?? [];
   const unresolvedSourceIndexes = new Set(currentTurnImages.unresolvedSourceIndexes ?? []);
   const userTurnMediaForPersistence = [...ctxMediaForPersistence, ...(opts?.media ?? [])];
+  const hasQuotedWhatsAppImage =
+    messageProvider === "whatsapp" &&
+    userTurnMediaForPersistence.some((fact) => fact.source === "quote" && isImageMediaFact(fact));
   const promptMediaForRun = suppressUnresolvedPromptMedia({
     promptMedia: promptMedia ?? [],
     inboundMediaIndexes,
@@ -411,11 +414,7 @@ export async function executePreparedReplyRun(
     (userTurnInput
       ? createUserTurnTranscriptRecorder({
           input: userTurnInput,
-          resolveInput: userTurnMediaForPersistence.some(
-            (fact) => fact.source === "quote" && isImageMediaFact(fact),
-          )
-            ? () => userTurnInput
-            : undefined,
+          resolveInput: hasQuotedWhatsAppImage ? () => userTurnInput : undefined,
           inputAlreadyAccepted: true,
           trackInputCompletion: opts?.internalEventExecution ? true : undefined,
           reclaimCancelledSourceTurn:
@@ -758,33 +757,25 @@ export async function executePreparedReplyRun(
   if (userTurnTranscriptRecorder?.replaceTextBeforePersistence && readEditedBodies) {
     const recorder = userTurnTranscriptRecorder;
     const queued: InternalFollowupRun = followupRun;
-    queued.refreshQueuedMessage = async (prompt, omittedMediaIndexes) => {
-      if (
-        (prompt !== queuedBody && prompt !== prefixedCommandBody) ||
-        recorder.hasPersisted() ||
-        recorder.getPendingInputMessage?.()
-      ) {
+    queued.refreshQueuedMessage = async (prompt) => {
+      if (prompt !== queuedBody || recorder.hasPersisted() || recorder.getPendingInputMessage?.()) {
         return undefined;
       }
-      const edit = await readEditedBodies(omittedMediaIndexes);
+      const edit = await readEditedBodies();
       if (!edit) {
         return undefined;
       }
       recorder.replaceTextBeforePersistence?.(edit.text);
       const message = await recorder.resolveMessage();
       return message?.content === edit.text
-        ? {
-            prompt: prompt === prefixedCommandBody ? edit.prefixedPrompt : edit.prompt,
-            transcriptPrompt: edit.transcriptPrompt,
-            message,
-          }
+        ? { prompt: edit.prompt, transcriptPrompt: edit.transcriptPrompt, message }
         : undefined;
     };
   }
   if (!groupTurn || groupTurn.round === 1) {
     bindQueuedGroupHistory(followupRun, state.promptBodies.pendingGroupHistory);
   }
-  if (userTurnInput && !opts?.userTurnTranscriptRecorder) {
+  if (hasQuotedWhatsAppImage && userTurnInput && !opts?.userTurnTranscriptRecorder) {
     bindQueuedQuotedMediaRefresh(followupRun, {
       input: userTurnInput,
       media: userTurnMediaForPersistence,

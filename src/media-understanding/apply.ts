@@ -2,6 +2,7 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
 import pMap from "p-map";
 import type { ActiveMediaModel } from "../../packages/media-understanding-common/src/active-model.js";
 import {
+  applyAttachmentMarkerBudget,
   type AttachmentContextBlock,
   formatAudioTranscriptForDisplay,
   formatAudioTranscripts,
@@ -33,7 +34,6 @@ import { buildProviderRegistry, normalizeMediaAttachments, runCapability } from 
 
 export type ApplyMediaUnderstandingResult = {
   extractedFileImages: ExtractedFileImage[];
-  contextBlocks?: AttachmentContextBlock[];
   enableLocalPathSelfServe?: (
     contexts: MsgContext[],
     stagedPaths?: ReadonlyMap<number, string>,
@@ -281,6 +281,26 @@ export async function applyMediaUnderstanding(params: {
     const markerDecisions = ctx.MediaUnderstandingDecisions ?? [];
     const deliveredImageIndexes = params.deliveredImageIndexes;
     const handledIndexes = new Set(outputs.map((output) => output.attachmentIndex));
+    const replyToId = normalizeOptionalString(ctx.ReplyToId);
+    const quotedImageIndexes = new Set(
+      ctx.ChatType === "group" &&
+        (ctx.OriginatingChannel ?? ctx.Surface ?? ctx.Provider) === "whatsapp" &&
+        replyToId &&
+        normalizeOptionalString(ctx.ReplyToSender) &&
+        ctx.ReplyToIsQuote !== true
+        ? media.flatMap((fact, index) =>
+            fact.source === "quote" &&
+            isImageMediaFact(fact) &&
+            (fact.messageId === undefined || fact.messageId === replyToId)
+              ? [index]
+              : [],
+          )
+        : [],
+    );
+    const isQuotedImageOutput = (output: MediaUnderstandingOutput) =>
+      output.kind === "image.description" && quotedImageIndexes.has(output.attachmentIndex);
+    const bodyOutputs = outputs.filter((output) => !isQuotedImageOutput(output));
+    const quotedMarkers: AttachmentContextBlock[] = [];
     const mediaMarkers: AttachmentContextBlock[] = attachments.flatMap((attachment) => {
       const capability = resolveAttachmentKind(attachment);
       if (
@@ -309,15 +329,50 @@ export async function applyMediaUnderstanding(params: {
         return [];
       }
       const text = disposition ? renderMediaAttachmentDisposition(capability, disposition) : null;
-      return text ? [{ text, consumesMarkerBudget: true, attachmentIndex: attachment.index }] : [];
+      if (!text) {
+        return [];
+      }
+      const marker = { text, consumesMarkerBudget: true };
+      if (capability === "image" && quotedImageIndexes.has(attachment.index)) {
+        quotedMarkers.push(marker);
+        return [];
+      }
+      return [marker];
     });
-    const contextBlocks = [...fileContext.blocks, ...mediaMarkers];
-    if (outputs.length > 0 || contextBlocks.length > 0) {
-      const enrich = (body?: string, blocks = contextBlocks) =>
-        formatMediaUnderstandingBody({ body, outputs, contextBlocks: blocks });
+    const quotedText = [
+      formatMediaUnderstandingBody({ outputs: outputs.filter(isQuotedImageOutput) }),
+      ...applyAttachmentMarkerBudget(quotedMarkers),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    if (quotedText) {
+      ctx.ReplyToStructuredContext = [
+        ...(ctx.ReplyToStructuredContext ?? []),
+        {
+          label: "Quoted image",
+          source: "openclaw",
+          type: "image-understanding",
+          payload: { text: quotedText },
+        },
+      ];
+    }
+    const contextBlocks = applyAttachmentMarkerBudget([...fileContext.blocks, ...mediaMarkers]);
+    if (bodyOutputs.length > 0 || contextBlocks.length > 0) {
+      const fileSuffix = contextBlocks.length > 0 ? contextBlocks.join("\n\n").trim() : undefined;
+      const enrich = (body?: string, suffix = fileSuffix) => {
+        const formatted = formatMediaUnderstandingBody({ body, outputs: bodyOutputs });
+        if (!suffix) {
+          return formatted;
+        }
+        const base = typeof formatted === "string" ? formatted.trim() : "";
+        return base ? `${base}\n\n${suffix}`.trim() : suffix;
+      };
       const agentBody = ctx.agentText ?? ctx.BodyForAgent ?? ctx.Body;
       if (mediaMarkers.length > 0 && ctx.MediaUnderstandingTranscriptText === undefined) {
-        ctx.MediaUnderstandingTranscriptText = enrich(agentBody, fileContext.blocks);
+        ctx.MediaUnderstandingTranscriptText = enrich(
+          agentBody,
+          applyAttachmentMarkerBudget(fileContext.blocks).join("\n\n"),
+        );
       }
       ctx.agentText = enrich(agentBody);
       ctx.Body = enrich(ctx.Body);
@@ -326,9 +381,6 @@ export async function applyMediaUnderstanding(params: {
 
     return {
       extractedFileImages: fileContext.images,
-      ...(ctx.media?.some((fact) => fact.source === "quote" && isImageMediaFact(fact))
-        ? { contextBlocks }
-        : {}),
       ...(fileContext.localPathSelfServeUpgrades.length > 0
         ? {
             enableLocalPathSelfServe: (
@@ -350,11 +402,6 @@ export async function applyMediaUnderstanding(params: {
                     const value = context[field];
                     if (typeof value === "string") {
                       context[field] = value.replace(upgrade.fallback, selfServe);
-                    }
-                  }
-                  for (const block of contextBlocks) {
-                    if (block.attachmentIndex === upgrade.attachmentIndex) {
-                      block.text = selfServe;
                     }
                   }
                 }

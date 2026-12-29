@@ -141,6 +141,12 @@ export async function refreshQueuedFollowupSources(run: InternalFollowupRun): Pr
   ];
   let refreshed = false;
   for (const source of sources) {
+    if (
+      sources.length > 1 &&
+      source.pendingGroupHistory?.replyTarget?.snapshot?.()?.body !== null
+    ) {
+      continue;
+    }
     const edit = await source.refreshQueuedMessage?.(source.prompt);
     if (!edit) {
       continue;

@@ -113,7 +113,6 @@ import {
   type FollowupRun,
   type InternalFollowupRun,
   type QueuedGroupHistory,
-  type QueuedSteeringContext,
 } from "./queue/types.js";
 import { bindReplySourceInput } from "./reply-source-binding.js";
 import { drainFormattedSystemEvents } from "./session-system-events.js";
@@ -300,8 +299,7 @@ vi.mock("../../utils/provider-utils.js", () => ({
   isReasoningTagProvider: vi.fn().mockReturnValue(false),
 }));
 
-vi.mock("../command-detection.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../command-detection.js")>()),
+vi.mock("../command-detection.js", () => ({
   hasControlCommand: vi.fn().mockReturnValue(false),
 }));
 
@@ -1547,8 +1545,6 @@ describe("runPreparedReply media-only handling", () => {
     source: "quote" as const,
   };
   const quoteImage = { type: "image" as const, data: "cXVvdGVk", mimeType: "image/png" };
-  const failedImageNote = "[Image attachment could not be analyzed]";
-  const authoredPhotoText = `Describe this. Keep [Image] and this literal:\n${failedImageNote}`;
   const photoInput = (
     body: string,
     media: NonNullable<ReplyRunParams["ctx"]["media"]> = [quotePhoto],
@@ -1650,89 +1646,15 @@ describe("runPreparedReply media-only handling", () => {
     expect(getFollowupTurnTestState().execute).toHaveBeenCalledOnce();
     return { submitted: expectDefined(submitted, "submitted photo"), recorded };
   }
-  async function derivedPhoto(
-    kind: "description" | "notice",
-    raw: string,
-    media?: NonNullable<ReplyRunParams["ctx"]["media"]>,
-  ) {
-    const input = photoInput(raw, media);
-    const { applyMediaUnderstanding } = await import("../../media-understanding/apply.js");
-    const runner = await import("../../media-understanding/runner.js");
-    const understanding = vi
-      .spyOn(runner, "runCapability")
-      .mockImplementation(async ({ capability }) => ({
-        decision: {
-          capability,
-          outcome: kind === "description" ? "success" : "failed",
-          attachments: [],
-          attachmentDispositions:
-            capability === "image" && kind === "notice" ? { 0: { kind: "failed" } } : undefined,
-        },
-        outputs:
-          capability === "image" && kind === "description"
-            ? [
-                {
-                  kind: "image.description" as const,
-                  attachmentIndex: 0,
-                  provider: "fixture",
-                  text: "WITHDRAWN_DETAIL",
-                },
-              ]
-            : [],
-      }));
-    let mediaUnderstandingContextBlocks: ReplyRunParams["mediaUnderstandingContextBlocks"];
-    try {
-      const result = await applyMediaUnderstanding({ ctx: input.ctx, cfg: {} });
-      mediaUnderstandingContextBlocks = result.contextBlocks;
-    } finally {
-      understanding.mockRestore();
-    }
-    Object.assign(input.sessionCtx, input.ctx, { BodyStripped: input.ctx.agentText });
-    if (kind === "notice") {
-      expect(input.ctx.agentText?.split(failedImageNote)).toHaveLength(3);
-      expect(input.ctx.MediaUnderstanding ?? []).toEqual([]);
-      resolvePhoto();
-    }
-    return { ...input, mediaUnderstandingContextBlocks };
-  }
-
-  async function applySkillBody(
-    params: Parameters<
-      typeof import("./get-reply-inline-actions.input.test-support.js").createHandleInlineActionsInput
-    >[0],
-  ) {
-    const { createHandleInlineActionsInput } =
-      await import("./get-reply-inline-actions.input.test-support.js");
-    const { handleInlineActions } = await import("./get-reply-inline-actions.js");
-    const commands = await import("./commands-core.js");
-    const handleCommands = vi
-      .spyOn(commands, "handleCommands")
-      .mockResolvedValue({ shouldContinue: true });
-    try {
-      const actions = await handleInlineActions(createHandleInlineActionsInput(params));
-      expect(actions.kind).toBe("continue");
-      if (actions.kind !== "continue") {
-        throw new Error("Expected the skill prompt to continue");
-      }
-      return actions;
-    } finally {
-      handleCommands.mockRestore();
-    }
-  }
-
-  it.each(["followup", "collect", "direct", "valid"] as const)(
+  it.each(["followup", "collect"] as const)(
     "submits only eligible queued photo bytes: %s",
     async (kind) => {
       const key = `photo-${kind}`;
       const quote = quoteProjection(key);
-      const media =
-        kind === "direct" ? [{ path: "/tmp/direct.png", contentType: "image/png" }] : [quotePhoto];
       resolvePhoto();
-      const source = await preparePhoto(key, quote.pending, photoInput("Describe this", media));
+      const source = await preparePhoto(key, quote.pending, photoInput("Describe this"));
       expect(source.images).toEqual([quoteImage]);
-      if (kind !== "valid") {
-        quote.withdraw();
-      }
+      quote.withdraw();
       const sources = [source];
       if (kind === "collect") {
         for (const quoted of [false, true]) {
@@ -1764,15 +1686,11 @@ describe("runPreparedReply media-only handling", () => {
               { type: "image", data: "ZGlyZWN0", mimeType: "image/png" },
               { type: "image", data: "dmFsaWQ=", mimeType: "image/png" },
             ]
-          : kind === "valid" || kind === "direct"
-            ? [quoteImage]
-            : [],
+          : [],
       );
-      if (kind !== "valid") {
-        expect(
-          JSON.stringify({ prompt: submitted.prompt, media: submitted.media, recorded }),
-        ).not.toContain("quoted.png");
-      }
+      expect(
+        JSON.stringify({ prompt: submitted.prompt, media: submitted.media, recorded }),
+      ).not.toContain("quoted.png");
       if (kind === "collect") {
         expect(recorded).toHaveProperty("__openclaw.media", [
           expect.objectContaining({ path: "/tmp/direct.png" }),
@@ -1782,305 +1700,12 @@ describe("runPreparedReply media-only handling", () => {
           { kind: "inline", factIndex: 0 },
           { kind: "inline", factIndex: 1 },
         ]);
-      } else if (kind === "followup") {
+      } else {
         expect(recorded).not.toHaveProperty("__openclaw.media");
-      } else {
-        expect(recorded).toHaveProperty("__openclaw.media", [
-          expect.objectContaining({
-            path: kind === "direct" ? "/tmp/direct.png" : "/tmp/quoted.png",
-          }),
-        ]);
       }
-      expect(submitted.currentInboundContext?.text).toContain(
-        kind === "valid" ? "Quoted photo" : "Withdrawn quote",
-      );
+      expect(submitted.currentInboundContext?.text).toContain("Withdrawn quote");
     },
   );
-
-  it.each([
-    "description",
-    "notice",
-    "valid-notice",
-    "help-notice",
-    "help-edited",
-    "skill-notice",
-  ] as const)("refreshes quote-owned generated context, not authored text: %s", async (kind) => {
-    const key = `generated-${kind}`;
-    const quote = quoteProjection(key);
-    const isHelp = kind === "help-notice" || kind === "help-edited";
-    const prefix =
-      kind === "description"
-        ? ""
-        : isHelp
-          ? "/help "
-          : kind === "skill-notice"
-            ? "/skill preserve_note "
-            : "/think high ";
-    let editedCaption: string | undefined;
-    const raw = prefix + authoredPhotoText;
-    const input = await derivedPhoto(kind === "description" ? "description" : "notice", raw);
-    let overrides: Partial<ReplyRunParams> = {};
-    if (kind !== "description") {
-      const { routeReplyDirectivesForTest } =
-        await import("./get-reply-directives-routing.test-support.js");
-      const { buildTestCtx } = await import("./test-ctx.js");
-      const ctx = buildTestCtx({
-        ...input.ctx,
-        CommandAuthorized: true,
-        Provider: "whatsapp",
-        Surface: "whatsapp",
-      });
-      const sessionCtx = { ...ctx };
-      const routed = await routeReplyDirectivesForTest(ctx, { sessionCtx });
-      const levels = await routed.resolveModelLevels();
-      if (isHelp) {
-        expect(routed.inlineCommand).toBe("/help");
-      } else if (kind !== "skill-notice") {
-        expect(routed.directives).toMatchObject({ hasThinkDirective: true, thinkLevel: "high" });
-      }
-      Object.assign(input.sessionCtx, sessionCtx);
-      overrides = {
-        directives: routed.directives,
-        preparedCaption: routed.preparedCaption,
-        resolvedThinkLevel: levels.resolvedThinkLevel,
-        ...(kind === "help-edited"
-          ? {
-              opts: {
-                turnAdoptionLifecycle: {
-                  admission: "exclusive" as const,
-                  onAdopted: () => {},
-                  readQueuedEdit: async () => editedCaption,
-                },
-              },
-            }
-          : {}),
-      };
-      if (kind === "skill-notice") {
-        const actions = await applySkillBody({
-          ctx,
-          typing: baseParams().typing,
-          cleanedBody: routed.cleanedBody,
-          command: routed.command,
-          overrides: {
-            cfg: { commands: { text: true } },
-            allowTextCommands: true,
-            directives: routed.directives,
-            preparedCaption: routed.preparedCaption,
-            skillCommands: [
-              {
-                name: "preserve_note",
-                skillName: "preserve-note",
-                description: "Preserve authored note",
-                promptTemplate: `/skill preserve_note $ARGUMENTS\n\n${failedImageNote}`,
-                bundleFormat: "claude",
-              },
-            ],
-          },
-        });
-        expect(ctx.agentText).toBe(`${raw}\n\n${failedImageNote}`);
-        overrides.preparedCaption = actions.preparedCaption;
-        Object.assign(input.ctx, ctx);
-        Object.assign(input.sessionCtx, ctx, { BodyStripped: ctx.agentText });
-      }
-    }
-    const source = await preparePhoto(key, quote.pending, input, overrides);
-    if (kind === "help-edited") {
-      editedCaption = `Keep new /help text literally. ${authoredPhotoText}`;
-    }
-    if (kind !== "valid-notice") {
-      quote.withdraw();
-    }
-    const { submitted, recorded } = await submitPhotos(key, [source]);
-    expect(submitted.prompt).toContain(editedCaption ?? authoredPhotoText);
-    expect(submitted.prompt).not.toContain("WITHDRAWN_DETAIL");
-    expect(submitted.prompt.split(failedImageNote)).toHaveLength(
-      kind === "valid-notice" || kind === "skill-notice" ? 3 : 2,
-    );
-    expect(recorded?.content).toBe(editedCaption ?? raw);
-    if (kind === "help-notice") {
-      expect(submitted.prompt).not.toContain("/help");
-    } else if (kind === "notice" || kind === "valid-notice") {
-      expect(submitted.prompt).not.toContain("/think high");
-      expect(submitted.run.thinkLevel).toBe("high");
-    }
-    if (kind !== "valid-notice") {
-      expect(
-        JSON.stringify({ submitted: submitted.media, prompt: submitted.prompt, recorded }),
-      ).not.toContain("quoted.png");
-      expect(submitted.images ?? []).toEqual([]);
-    } else {
-      expect(submitted.images).toEqual([quoteImage]);
-    }
-  });
-
-  it.each(["prefix", "reference"] as const)(
-    "keeps pending skill edits consistent with model text: %s",
-    async (kind) => {
-      const key = `skill-edit-${kind}`;
-      const raw = `${kind === "prefix" ? "/caption_demo Old request." : "Use $caption_demo for the old request."} ${authoredPhotoText}`;
-      const revised = `${kind === "prefix" ? "/caption_demo New request." : "Use $caption_demo for the new request."} ${authoredPhotoText}`;
-      const tail = `\n\nKeep  authored tail:\n    ${failedImageNote}\nhttps://example.test/keep`;
-      const input = await derivedPhoto("notice", raw, [
-        { path: "/tmp/edit-direct.png", contentType: "image/png" },
-      ]);
-      const { buildTestCtx } = await import("./test-ctx.js");
-      const { routeReplyDirectivesForTest } =
-        await import("./get-reply-directives-routing.test-support.js");
-      const skills = await import("../../skills/discovery/chat-commands.js");
-      const skill = {
-        name: "caption_demo",
-        skillName: "caption-demo",
-        description: "Caption edit fixture",
-        ...(kind === "prefix"
-          ? { promptTemplate: `/caption_demo $ARGUMENTS${tail}`, bundleFormat: "claude" as const }
-          : {}),
-      };
-      const loadSkills = vi
-        .spyOn(skills, "prepareSkillCommandsForWorkspace")
-        .mockResolvedValue([skill]);
-      let latest = raw;
-      let source: InternalFollowupRun;
-      try {
-        const ctx = buildTestCtx({
-          ...input.ctx,
-          Provider: "telegram",
-          Surface: "telegram",
-          ChatType: "direct",
-          From: "telegram:111",
-          To: "telegram:bot",
-          OriginatingChannel: "telegram",
-          OriginatingTo: "111",
-          CommandAuthorized: true,
-        });
-        expect(ctx.CommandSource).toBeUndefined();
-        const routed = await routeReplyDirectivesForTest(ctx);
-        const actions = await applySkillBody({
-          ctx,
-          typing: baseParams().typing,
-          cleanedBody: routed.cleanedBody,
-          command: routed.command,
-          overrides: {
-            cfg: { commands: { text: true } },
-            allowTextCommands: true,
-            directives: routed.directives,
-            preparedCaption: routed.preparedCaption,
-            skillCommands: routed.skillCommands,
-          },
-        });
-        expect(actions.preparedCaption).toBeNull();
-        expect(ctx.MediaUnderstandingTranscriptText).toBe(raw);
-        expect(ctx.agentText?.startsWith(raw)).toBe(kind === "prefix");
-        Object.assign(input.ctx, ctx);
-        Object.assign(input.sessionCtx, ctx, { BodyStripped: ctx.agentText });
-        source = await preparePhoto(key, undefined, input, {
-          directives: routed.directives,
-          preparedCaption: actions.preparedCaption,
-          resolvedThinkLevel: (await routed.resolveModelLevels()).resolvedThinkLevel,
-          opts: {
-            turnAdoptionLifecycle: {
-              admission: "exclusive",
-              onAdopted: () => {},
-              readQueuedEdit: async () => latest,
-            },
-          },
-        });
-      } finally {
-        loadSkills.mockRestore();
-      }
-      latest = revised;
-      const { submitted, recorded } = await submitPhotos(key, [source]);
-      if (kind === "prefix") {
-        expect(submitted.prompt.endsWith(revised + tail)).toBe(true);
-        expect(submitted.prompt).not.toContain(raw);
-        expect(recorded?.content).toBe(revised);
-      } else {
-        expect(submitted.prompt).toContain(raw);
-        expect(submitted.prompt).not.toContain(revised);
-        expect(recorded?.content).toBe(raw);
-      }
-      expect(submitted.images).toEqual([quoteImage]);
-    },
-  );
-
-  it("keeps the latest caption when steering declines before quote withdrawal", async () => {
-    const key = "edited-photo-fallback";
-    const quote = quoteProjection(key);
-    let latest = `Edited question. ${failedImageNote}`;
-    const source = await preparePhoto(
-      key,
-      quote.pending,
-      await derivedPhoto("notice", authoredPhotoText),
-      {
-        abortedLastRun: true,
-        opts: {
-          turnAdoptionLifecycle: {
-            admission: "exclusive",
-            onAdopted: () => {},
-            readQueuedEdit: async () => latest,
-          },
-        },
-      },
-    );
-    const recorder = expectDefined(source.userTurnTranscriptRecorder, "photo recorder");
-    const { createSteeredCliMessageInjection } =
-      await import("../../agents/cli-runner/execute-plugin.steered-transcript.js");
-    const cliHelpers = await import("../../agents/cli-runner/helpers.js");
-    const loadImages = vi.spyOn(cliHelpers, "loadCliPromptImages").mockResolvedValue([]);
-    const { MessageInjectionTargetUnavailableError } =
-      await import("./message-injection-authority.js");
-    let attempted: string | undefined;
-    const nativeQueue = vi.fn(async (text: string) => {
-      attempted = text;
-      throw new MessageInjectionTargetUnavailableError(
-        "native turn closed before submission",
-        "session_ended",
-      );
-    });
-    const injection = createSteeredCliMessageInjection({
-      getInjection: () => ({ isAvailable: () => true, queueMessage: nativeQueue }),
-      signal: new AbortController().signal,
-      context: {
-        params: { runId: key, workspaceDir: source.run.workspaceDir },
-        backendResolved: { id: "claude-cli" },
-      },
-    });
-    const currentInboundContext: QueuedSteeringContext = {
-      ...source.currentInboundContext,
-      text: source.currentInboundContext?.text ?? "",
-      refreshQueuedMessage: source.refreshQueuedMessage,
-    };
-    try {
-      await expect(
-        injection.queueMessage(
-          requireRunReplyAgentCall().commandBody,
-          {
-            images: source.images,
-            media: source.media,
-            imageOrder: source.imageOrder,
-            userTurnTranscriptRecorder: recorder,
-            currentInboundContext,
-          },
-          () => {},
-          "source-bound",
-        ),
-      ).rejects.toThrow("native turn closed before submission");
-    } finally {
-      loadImages.mockRestore();
-    }
-    expect(nativeQueue).toHaveBeenCalledOnce();
-    expect(attempted).toContain(latest);
-    expect(recorder.hasPersisted()).toBe(false);
-    latest = `Final question. ${failedImageNote}`;
-    quote.withdraw();
-    const { submitted, recorded } = await submitPhotos(key, [source]);
-    expect(submitted.prompt).toContain("previous agent run was interrupted");
-    expect(submitted.prompt.split(failedImageNote)).toHaveLength(2);
-    expect(submitted.images).toEqual([]);
-    for (const text of [submitted.prompt, submitted.transcriptPrompt, recorded?.content]) {
-      expect(text).toContain(latest);
-    }
-    expect(JSON.stringify({ media: submitted.media, recorded })).not.toContain("quoted.png");
-  });
 
   it("projects partially hydrated current images into the runner and transcript layout", async () => {
     const media = () => [

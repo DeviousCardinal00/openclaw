@@ -192,50 +192,39 @@ export function bindQueuedQuotedMediaRefresh(
   let previous: { prompt: string; original: string } | undefined;
   source.refreshQueuedMessage = async (prompt) => {
     const snapshot = target.snapshot?.();
-    const omittedMediaIndexes =
-      snapshot?.body === null
-        ? new Set(
-            params.media.flatMap((fact, index) =>
-              belongsToQuotedSource(fact, snapshot.messageId) ? [index] : [],
-            ),
-          )
-        : undefined;
     const original = prompt === previous?.prompt ? previous.original : prompt;
-    const edit = await refresh?.(original, omittedMediaIndexes);
-    if (recorder.hasPersisted() || recorder.getPendingInputMessage?.()) {
+    const edit = await refresh?.(original);
+    if (snapshot?.body !== null || recorder.hasPersisted() || recorder.getPendingInputMessage?.()) {
       return edit;
     }
-    let attachments = edit?.attachments;
-    let nextPrompt = edit?.prompt ?? source.prompt;
-    let transcriptPrompt = edit?.transcriptPrompt ?? source.transcriptPrompt ?? source.prompt;
-    if (snapshot?.body === null) {
-      attachments = omitQuotedMedia(
-        runtime.media,
-        runtime.layout,
-        runtime.images,
-        snapshot.messageId,
-      );
-      const persisted = omitQuotedMedia(params.media, persistedLayout, [], snapshot.messageId);
-      params.input.media = persisted.media;
-      params.input.mediaImageLayout = persisted.mediaImageLayout;
-      const note = buildInboundMediaNoteProjection({
-        media: params.mediaNote.media.filter(
-          (fact) => !belongsToQuotedSource(fact, snapshot.messageId),
-        ),
-      }).text;
-      const replaceNote = (text: string) => {
-        const prefix = params.mediaNote.text && params.mediaNote.text + "\n";
-        return prefix && text.startsWith(prefix)
-          ? [note, text.slice(prefix.length)].filter(Boolean).join("\n")
-          : text;
-      };
-      nextPrompt = replaceNote(nextPrompt);
-      transcriptPrompt = replaceNote(transcriptPrompt);
-      const text = recorder.message?.content;
-      recorder.replaceTextBeforePersistence?.(
-        typeof text === "string" ? text : (params.input.text ?? ""),
-      );
-    }
+    const attachments = omitQuotedMedia(
+      runtime.media,
+      runtime.layout,
+      runtime.images,
+      snapshot.messageId,
+    );
+    const persisted = omitQuotedMedia(params.media, persistedLayout, [], snapshot.messageId);
+    params.input.media = persisted.media;
+    params.input.mediaImageLayout = persisted.mediaImageLayout;
+    const note = buildInboundMediaNoteProjection({
+      media: params.mediaNote.media.filter(
+        (fact) => !belongsToQuotedSource(fact, snapshot.messageId),
+      ),
+    }).text;
+    const replaceNote = (text: string) => {
+      const prefix = params.mediaNote.text && params.mediaNote.text + "\n";
+      return prefix && text.startsWith(prefix)
+        ? [note, text.slice(prefix.length)].filter(Boolean).join("\n")
+        : text;
+    };
+    const nextPrompt = replaceNote(edit?.prompt ?? prompt);
+    const transcriptPrompt = replaceNote(
+      edit?.transcriptPrompt ?? source.transcriptPrompt ?? prompt,
+    );
+    const text = recorder.message?.content;
+    recorder.replaceTextBeforePersistence?.(
+      typeof text === "string" ? text : (params.input.text ?? ""),
+    );
     const message = await recorder.resolveMessage();
     if (!message) {
       return edit;
@@ -244,11 +233,6 @@ export function bindQueuedQuotedMediaRefresh(
       previous = { prompt: nextPrompt, original };
     }
     Object.assign(source, attachments, { prompt: nextPrompt, transcriptPrompt });
-    return {
-      prompt: nextPrompt,
-      transcriptPrompt,
-      message,
-      attachments,
-    };
+    return { prompt: nextPrompt, transcriptPrompt, message, attachments };
   };
 }

@@ -438,8 +438,6 @@ export async function runReplyAgent(
         });
     let callerOwnedReplyOperation = providedReplyOperation;
     const pendingCompactionNotices: ReplyPayload[] = [];
-    followupRun.prompt = params.commandBody;
-    followupRun.transcriptPrompt = params.transcriptCommandBody ?? followupRun.transcriptPrompt;
     const preparation = await prepareReplyAgentTurn({
       queued: followupRun,
       defaults: {
@@ -605,8 +603,12 @@ export async function runReplyAgent(
       const executePrepared = () =>
         executePreparedReplyAgentRun({
           ...params,
-          commandBody: turn.queued.prompt,
-          transcriptCommandBody: turn.queued.transcriptPrompt,
+          ...(turn.queued.restoredVoicePrompt
+            ? {
+                commandBody: turn.queued.prompt,
+                transcriptCommandBody: turn.queued.transcriptPrompt,
+              }
+            : {}),
           activeSessionStore,
           admitUserTurn,
           recordPendingDelivery,

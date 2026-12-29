@@ -73,51 +73,6 @@ describe("runReplyAgent media path normalization", () => {
     });
   });
 
-  it("submits refreshed pending media and preserves session hints", async () => {
-    const replyOperation = createRegisteredReplyOperation({
-      sessionKey: "main",
-      sessionId: "session",
-      resetTriggered: false,
-    });
-    onTestFinished(() => replyOperation.complete());
-    const stale =
-      "[media attached: /tmp/withdrawn.png (image/png)]\nRetained session hint\n\nDescribe this";
-    const params = await makeReplyParams({
-      replyOperation,
-      prompt: stale,
-      transcriptCommandBody: stale,
-    });
-    const queued: InternalFollowupRun = params.followupRun;
-    queued.currentTurnImagesPrepared = true;
-    queued.images = [{ type: "image", data: "cXVvdGVk", mimeType: "image/png" }];
-    queued.media = [{ path: "/tmp/withdrawn.png", contentType: "image/png" }];
-    queued.refreshQueuedMessage = async () => ({
-      prompt: "Retained session hint\n\nDescribe this",
-      transcriptPrompt: "Describe this",
-      message: { role: "user", content: "Describe this", timestamp: 1 },
-      attachments: { images: [], imageOrder: [], media: [], mediaImageLayout: { slots: [] } },
-    });
-    setRuntimeConfigSnapshot(queued.run.config);
-    runEmbeddedAgentMock.mockResolvedValue({
-      payloads: [{ text: "ok" }],
-      meta: { agentMeta: { sessionId: "session", provider: "anthropic", model: "claude" } },
-    });
-    await runReplyAgent(params);
-    expect(nativeCall()).toMatchObject({
-      prompt: "Retained session hint\n\nDescribe this",
-      transcriptPrompt: "Describe this",
-    });
-    const call = nativeCall();
-    expect(
-      JSON.stringify({
-        prompt: call?.prompt,
-        transcriptPrompt: call?.transcriptPrompt,
-        media: call?.media,
-        images: call?.images,
-      }),
-    ).not.toMatch(/withdrawn\.png|cXVvdGVk/);
-  });
-
   it.each(["device-a", "device-b"])(
     "steers active non-streaming prompts from reviewer %s in steer queue mode",
     async (approvalReviewerDeviceId) => {

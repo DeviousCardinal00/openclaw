@@ -92,6 +92,7 @@ export async function prepareReplySourceAdmission(params: {
                 followupRun.transcriptPrompt = formatAudioTranscriptForDisplay({
                   transcript: original,
                 });
+                followupRun.restoredVoicePrompt = true;
               },
             }
           : undefined,

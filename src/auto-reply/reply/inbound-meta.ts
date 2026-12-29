@@ -705,16 +705,26 @@ export function buildInboundUserContext(
         pending?.parts?.(target.entry)?.some((part) => part.id === replyToId)) &&
       !metadata.is_quote
     ) {
+      const quotedImageContext = replyToStructuredContext?.filter(
+        (entry) => entry.source === "openclaw" && entry.type === "image-understanding",
+      );
       const readEdit = () => {
         const edited = target.readNewerCaption();
-        if (!edited) {
+        const withdrawn = target.snapshot?.()?.body === null;
+        if (!edited && !withdrawn) {
           return undefined;
         }
-        const rawBody = sanitizePromptBody(edited.body);
+        const rawBody = sanitizePromptBody(withdrawn ? undefined : edited?.body);
         const body = rawBody ? truncateBodyHeadTail(rawBody) : rawBody;
-        return { quote: formatReply(body), historyWithoutCaption: edited.historyWithoutCaption };
+        return {
+          quote: formatReply(body, withdrawn ? undefined : quotedImageContext),
+          historyWithoutCaption: edited?.historyWithoutCaption,
+        };
       };
-      const initialEdit = pendingGroupHistory?.retainQueuedRows ? readEdit() : undefined;
+      const initialEdit =
+        pendingGroupHistory?.retainQueuedRows || target.snapshot?.()?.body === null
+          ? readEdit()
+          : undefined;
       initialReplyEdit = initialEdit;
       replyTarget = {
         entry: target.entry,

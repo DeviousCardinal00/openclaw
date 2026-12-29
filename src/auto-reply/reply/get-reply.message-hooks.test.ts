@@ -404,9 +404,6 @@ describe("getReplyFromConfig message hooks", () => {
       mimeType: "image/png",
       attachmentIndex: 0,
     } as const;
-    const contextBlocks = [
-      { text: "Prepared attachment notice", consumesMarkerBudget: true, attachmentIndex: 0 },
-    ];
     vi.mocked(defaultModel).mockReturnValueOnce({
       defaultProvider: model.provider,
       defaultModel: model.model,
@@ -425,25 +422,17 @@ describe("getReplyFromConfig message hooks", () => {
         },
       ];
       Object.assign(params.ctx, bodyFields(enrichedBody), { BodyForCommands: enrichedBody });
-      return { extractedFileImages: [extractedPdfPage], contextBlocks };
+      return { extractedFileImages: [extractedPdfPage] };
     });
-    const routing = continueReply(ctx, {
-      body: enrichedBody,
-      senderId: "webchat:user",
-      commandSource: "native",
-      senderIsOwner: true,
-      ...model,
-    });
-    mocks.resolveReplyDirectives.mockResolvedValueOnce({
-      ...routing,
-      result: { ...routing.result, preparedCaption: "describe image" },
-    });
-    mocks.handleInlineActions.mockResolvedValueOnce({
-      kind: "continue",
-      directives: routing.result.directives,
-      abortedLastRun: false,
-      preparedCaption: null,
-    });
+    mocks.resolveReplyDirectives.mockResolvedValueOnce(
+      continueReply(ctx, {
+        body: enrichedBody,
+        senderId: "webchat:user",
+        commandSource: "native",
+        senderIsOwner: true,
+        ...model,
+      }),
+    );
 
     await expect(
       reply(ctx, {
@@ -471,8 +460,6 @@ describe("getReplyFromConfig message hooks", () => {
         MediaUnderstanding: [{ provider: "openai", model: "gpt-4o", text: "a tiny dot image" }],
       },
       opts: { extractedFileImages: [extractedPdfPage] },
-      mediaUnderstandingContextBlocks: contextBlocks,
-      preparedCaption: null,
     });
     expect(stageMedia).not.toHaveBeenCalled();
   });

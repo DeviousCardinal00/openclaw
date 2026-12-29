@@ -363,7 +363,6 @@ export async function resolveReplyDirectives(params: {
     !command.isAuthorizedSender && directives.hasReasoningDirective;
   const canInterpretDirectives = canInterpretMessageDirectives || directives.command !== undefined;
   let cleanedBody = agentText;
-  let preparedCaption: string | undefined;
   let inlineCommand: string | undefined;
   if (!canInterpretDirectives) {
     directives = clearInlineDirectives(directiveCommandText);
@@ -421,8 +420,7 @@ export async function resolveReplyDirectives(params: {
           includeLabels: nativeBuiltin,
         });
         cleanSender(cleanup.text, cleanup.remove);
-        preparedCaption = cleanup.finish();
-        cleanedBody = preparedCaption + agentText.slice(mappedSource.text.length);
+        cleanedBody = cleanup.finish() + agentText.slice(mappedSource.text.length);
       } else if (!channelCommandSource || nativeBuiltin) {
         const preparedSource = ctx.ChannelContext?.chat?.commandSourceText;
         const fallbackRawText =
@@ -457,10 +455,6 @@ export async function resolveReplyDirectives(params: {
               : "");
           const cleanedSender = cleanSender(source);
           if (leadingSender && canProject) {
-            preparedCaption = cleanedSender + rawText.slice(source.length);
-            if (source.length > rawText.length && preparedCaption.endsWith("\n")) {
-              preparedCaption = preparedCaption.slice(0, -1);
-            }
             cleanedBody = cleanedSender + agentText.slice(source.length);
           }
         }
@@ -469,7 +463,6 @@ export async function resolveReplyDirectives(params: {
             inlineCommand && requestedInlineCommand
               ? requestedInlineCommand.cleaned
               : cleanedCommand;
-          preparedCaption = cleanedBody;
         }
       }
     }
@@ -700,7 +693,6 @@ export async function resolveReplyDirectives(params: {
       skillCommands,
       directives,
       cleanedBody,
-      ...(preparedCaption !== undefined ? { preparedCaption } : {}),
       inlineCommand,
       messageProviderKey,
       elevatedEnabled,

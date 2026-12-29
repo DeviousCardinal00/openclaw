@@ -222,7 +222,6 @@ async function resolveReplyFromConfig(
       mergedSkillFilter !== undefined ? { ...opts, skillFilter: mergedSkillFilter } : opts;
     let extractedFileImages: ExtractedFileImage[] | undefined;
     let enableLocalPathSelfServe: ApplyMediaUnderstandingResult["enableLocalPathSelfServe"];
-    let mediaUnderstandingContextBlocks: ApplyMediaUnderstandingResult["contextBlocks"];
     const agentCfg = cfg.agents?.defaults;
     const agentEntry = resolveAgentConfig(cfg, agentId);
     const configuredThinkingDefault =
@@ -432,7 +431,6 @@ async function resolveReplyFromConfig(
       );
       extractedFileImages = mediaResult?.extractedFileImages;
       enableLocalPathSelfServe = mediaResult?.enableLocalPathSelfServe;
-      mediaUnderstandingContextBlocks = mediaResult?.contextBlocks;
     }
     let selectPreparedLinks: ((edited: string) => string) | undefined;
     if (linkUnderstandingRequested && !utilityModelSelectionLocked) {
@@ -1065,11 +1063,7 @@ async function resolveReplyFromConfig(
     const replyResult = await traceGetReplyPhase("reply.run_prepared_reply", () =>
       runPreparedReply({
         ...directiveResult.result,
-        ...(inlineActionResult.preparedCaption !== undefined
-          ? { preparedCaption: inlineActionResult.preparedCaption }
-          : {}),
         ...(selectPreparedLinks ? { selectPreparedLinks } : {}),
-        ...(mediaUnderstandingContextBlocks ? { mediaUnderstandingContextBlocks } : {}),
         ...(unavailableMediaIndexes ? { unavailableMediaIndexes } : {}),
         ...(workspaceNotice ? { workspaceNotice } : {}),
         ...(workspaceRestoreError ? { workspaceRestoreError } : {}),

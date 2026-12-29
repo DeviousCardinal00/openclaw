@@ -27,15 +27,11 @@ import {
 } from "../src/auto-reply/reply/queue.test-helpers.js";
 import { consumePendingGroupHistory } from "../src/auto-reply/reply/queue/ambient-context.js";
 import { clearFollowupQueue } from "../src/auto-reply/reply/queue/state.js";
-import {
-  bindQueuedGroupHistory,
-  type InternalFollowupRun,
-} from "../src/auto-reply/reply/queue/types.js";
+import { bindQueuedGroupHistory } from "../src/auto-reply/reply/queue/types.js";
 import { createMockTypingController } from "../src/auto-reply/reply/test-helpers.js";
 import type { ReplyPayload } from "../src/auto-reply/types.js";
 import type { OpenClawConfig } from "../src/config/types.openclaw.js";
 import { getChildLogger } from "../src/logging.js";
-import { saveMediaBuffer } from "../src/media/store.js";
 import { buildChannelInboundEventContext } from "../src/plugin-sdk/channel-inbound.js";
 import {
   captureActivePluginRegistrySnapshot,
@@ -47,8 +43,6 @@ import { createOutboundTestPlugin, createTestRegistry } from "../src/test-utils/
 import { withOpenClawTestState } from "../src/test-utils/openclaw-test-state.js";
 
 it.each([
-  "photo-visible",
-  "photo-hidden",
   "standalone",
   "late-mentioned-edit",
   "reprojected-revert",
@@ -60,8 +54,6 @@ it.each([
   "revoked-contact",
   "newer-native-preview",
 ] as const)("keeps queued WhatsApp quote context current (%s)", async (kind) => {
-  const isPhoto = kind === "photo-visible" || kind === "photo-hidden";
-  const hiddenPhoto = kind === "photo-hidden";
   const multipleQuestions = kind === "standalone" || kind === "late-mentioned-edit";
   const isLastContact = kind === "contact-last-without-preview";
   const revokedContact = kind === "revoked-contact";
@@ -95,27 +87,13 @@ it.each([
       channels: {
         whatsapp: {
           groupPolicy: "allowlist",
-          groupAllowFrom: hiddenPhoto ? ["+222"] : ["+111", "+222"],
-          ...(hiddenPhoto ? { contextVisibility: "allowlist" as const } : {}),
+          groupAllowFrom: ["+111", "+222"],
           groups: { [group]: { requireMention: true } },
         },
       },
     };
-    const photo = isPhoto
-      ? (
-          await saveMediaBuffer(
-            Buffer.from(
-              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8/x8AAwMCAO+j5S8AAAAASUVORK5CYII=",
-              "base64",
-            ),
-            "image/png",
-            "inbound",
-          )
-        ).path
-      : undefined;
-    const contexts: Parameters<typeof buildInboundUserContext>[0][] = [];
     const backgroundTasks = new Set<Promise<unknown>>();
-    const queued: InternalFollowupRun[] = [];
+    const queued: ReturnType<typeof createQueueTestRun>[] = [];
     const projections: Array<() => ReturnType<typeof buildInboundUserContext>> = [];
     const requeues: Array<() => ReturnType<typeof createQueueTestRun>> = [];
     const handler = createWebOnMessageHandler({
@@ -131,7 +109,6 @@ it.each([
       backgroundTasks,
       replyResolver: async () => undefined,
       dispatchReplyFromConfig: async ({ ctx, replyOptions }) => {
-        contexts.push(ctx);
         const project = () =>
           buildInboundUserContext(ctx, undefined, undefined, replyOptions?.pendingGroupHistory);
         const enqueue = () => {
@@ -173,10 +150,6 @@ it.each([
       });
     try {
       const note = inbound("note", isContact ? "<contact>" : "Delivery is Thursday", "111");
-      if (photo) {
-        note.payload.body = "<media:image>";
-        note.payload.media = { path: photo, type: "image/png", kind: "image" };
-      }
       if (isContact) {
         note.payload.channelStructuredContext = [
           { label: "WhatsApp contact", source: "whatsapp", type: "contact", payload: contact },
@@ -203,56 +176,25 @@ it.each([
       }
       const edit = inbound("note", "Delivery is Friday", "111");
       edit.event.revision = "edit";
-      const questionText = isPhoto
-        ? "Describe this photo"
-        : isContact
-          ? "What name and numbers are on this card?"
-          : "Which day is delivery?";
+      const questionText = isContact
+        ? "What name and numbers are on this card?"
+        : "Which day is delivery?";
       const question = inbound("ask", "@123 " + questionText, "222");
       question.quote = {
         context: {
           id: "note",
-          body: isPhoto
-            ? "<media:image>"
-            : quotedContact
-              ? "<contact>"
-              : isContact
-                ? "[quoted message unavailable]"
-                : nativePreviewIsNewer
-                  ? "Delivery is Friday"
-                  : "Delivery is Thursday",
+          body: quotedContact
+            ? "<contact>"
+            : isContact
+              ? "[quoted message unavailable]"
+              : nativePreviewIsNewer
+                ? "Delivery is Friday"
+                : "Delivery is Thursday",
           sender: { jid: "111@s.whatsapp.net", label: "Alice" },
           ...(quotedContact ? { contact } : {}),
         },
       };
-      if (photo) {
-        question.payload.media = { path: photo, type: "image/png", kind: "image", source: "quote" };
-      }
       await handler(question);
-      if (isPhoto) {
-        expect(queued).toHaveLength(1);
-        const ctx = contexts[0];
-        expect(ctx?.media).toEqual([expect.objectContaining({ path: photo })]);
-        if (hiddenPhoto) {
-          expect(ctx?.ReplyToId).toBeUndefined();
-          expect(ctx?.media?.[0]).not.toHaveProperty("source");
-        } else {
-          expect(ctx?.media?.[0]?.source).toBe("quote");
-          const target = queued[0]?.pendingGroupHistory?.replyTarget;
-          expect(target).toBeDefined();
-          for (const sender of ["222", "111"]) {
-            const revoked = inbound("note", "", sender);
-            revoked.event.revision = "revoke";
-            await handler(revoked);
-            if (sender === "222") {
-              expect(target?.snapshot?.()).toBeUndefined();
-            } else {
-              expect(target?.snapshot?.()).toMatchObject({ messageId: "note", body: null });
-            }
-          }
-        }
-        return;
-      }
       if (revokedContact) {
         const revoke = inbound("note", "", "111");
         revoke.event.revision = "revoke";

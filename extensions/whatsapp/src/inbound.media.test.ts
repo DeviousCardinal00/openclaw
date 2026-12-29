@@ -461,7 +461,6 @@ describe("web inbound media saves with extension", () => {
       const mediaPath = requireMediaPath(inbound.payload.media?.path);
       expect(inbound.payload.media?.source).toBe(kind === "document-pdf" ? undefined : "quote");
       expect(inbound.payload.media?.kind).toBe(kind === "document-pdf" ? "document" : "image");
-      expect(inbound.payload.media).not.toHaveProperty("messageId");
       expect(path.extname(mediaPath)).toBe(extension);
       expect(saveMediaStreamSpy).toHaveBeenCalled();
       const lastCall = latestSaveMediaStreamCall();
