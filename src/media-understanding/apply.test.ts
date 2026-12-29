@@ -2,11 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  editGroupHistory,
-  groupHistoryScope,
-  type GroupHistoryEntry,
-} from "../../extensions/whatsapp/src/auto-reply/monitor/inbound-context.js";
 import { createDeferred } from "../../test/helpers/promise.js";
 import "../test-utils/prepare-compiled-subprocesses.js";
 import { buildInboundUserContext } from "../auto-reply/reply/inbound-meta.js";
@@ -513,11 +508,9 @@ describe("applyMediaUnderstanding", () => {
       const authored = `Keep this literal: ${generated}`;
       const sender = { jid: "15550002222@s.whatsapp.net", label: "Alice" };
       const quote = {
-        id: "photo-1",
-        rawBody: "Original caption",
+        messageId: "photo-1",
+        sender: sender.label,
         body: "Original caption\n<media:image>",
-        sender,
-        media: { kind: "image" as const },
       };
       const ctx: MsgContext = {
         ...mediaCtx(
@@ -535,7 +528,7 @@ describe("applyMediaUnderstanding", () => {
         ChatType: "group",
         CommandBody: authored,
         RawBody: authored,
-        ReplyToId: quote.id,
+        ReplyToId: quote.messageId,
         ReplyToSender: sender.label,
         ReplyToBody: quote.body,
       };
@@ -582,43 +575,48 @@ describe("applyMediaUnderstanding", () => {
       };
       expectSenderText();
 
-      const histories = new Map<string, GroupHistoryEntry[]>();
-      const scope = groupHistoryScope(histories, "group", undefined, [], [], quote);
-      const until = new AbortController();
-      scope.retainQueuedRows(() => [scope.replyTarget!.retainedEntry], until.signal);
-      const pending = { ...scope, limit: 0, rowCount: 0, includesSender: () => true };
-      try {
-        const rendered = buildInboundUserContext(ctx, undefined, undefined, pending);
-        expect(rendered.text).toContain('"message_id":"photo-1"');
-        expect(rendered.text).toContain("Original caption");
-        expect(rendered.text).toContain(generated);
-        expect(rendered.text).not.toContain("Direct image survives");
-        const target = rendered.pendingGroupHistory!.replyTarget!;
+      let latest: string | null | undefined;
+      const pending: NonNullable<Parameters<typeof buildInboundUserContext>[3]> = {
+        owner: Symbol("quoted-image"),
+        key: "group",
+        limit: 0,
+        rowCount: 0,
+        senders: new WeakMap([[quote, [sender.jid]]]),
+        includesSender: () => true,
+        retainQueuedRows: () => (row) => row.body,
+        replyTarget: {
+          entry: quote,
+          snapshot: () =>
+            latest === undefined
+              ? undefined
+              : { messageId: quote.messageId, senderIds: [sender.jid], body: latest },
+          readNewerCaption: () =>
+            typeof latest === "string" ? { body: latest, historyWithoutCaption: "" } : undefined,
+        },
+      };
+      const rendered = buildInboundUserContext(ctx, undefined, undefined, pending);
+      expect(rendered.text).toContain('"message_id":"photo-1"');
+      expect(rendered.text).toContain("Original caption");
+      expect(rendered.text).toContain(generated);
+      expect(rendered.text).not.toContain("Direct image survives");
+      const target = rendered.pendingGroupHistory!.replyTarget!;
 
-        await editGroupHistory(
-          histories,
-          "group",
-          { messageId: "photo-1", sender },
-          { body: "Updated caption", structuredContext: [] },
-        );
-        const edited = target.renderEdit()?.quote;
-        expect(edited).toContain("Updated caption");
-        expect(edited).toContain(generated);
-        expect(edited).not.toContain("Original caption");
+      latest = "Updated caption";
+      const edited = target.renderEdit()?.quote;
+      expect(edited).toContain("Updated caption");
+      expect(edited).toContain(generated);
+      expect(edited).not.toContain("Original caption");
 
-        await editGroupHistory(histories, "group", { messageId: "photo-1", sender }, null);
-        const withdrawn = target.renderEdit()?.quote;
-        expect(withdrawn).toContain('"message_id":"photo-1"');
-        expect(withdrawn).not.toContain(generated);
-        expect(withdrawn).not.toContain("Updated caption");
-        const initiallyWithdrawn = buildInboundUserContext(ctx, undefined, undefined, pending).text;
-        expect(initiallyWithdrawn).toContain('"message_id":"photo-1"');
-        expect(initiallyWithdrawn).not.toContain(generated);
-        expect(initiallyWithdrawn).not.toContain("Original caption");
-        expectSenderText();
-      } finally {
-        until.abort();
-      }
+      latest = null;
+      const withdrawn = target.renderEdit()?.quote;
+      expect(withdrawn).toContain('"message_id":"photo-1"');
+      expect(withdrawn).not.toContain(generated);
+      expect(withdrawn).not.toContain("Updated caption");
+      const initiallyWithdrawn = buildInboundUserContext(ctx, undefined, undefined, pending).text;
+      expect(initiallyWithdrawn).toContain('"message_id":"photo-1"');
+      expect(initiallyWithdrawn).not.toContain(generated);
+      expect(initiallyWithdrawn).not.toContain("Original caption");
+      expectSenderText();
     },
   );
 

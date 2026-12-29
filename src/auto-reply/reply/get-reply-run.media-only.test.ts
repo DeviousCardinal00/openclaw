@@ -1663,7 +1663,7 @@ describe("runPreparedReply media-only handling", () => {
             await preparePhoto(
               key,
               quoted ? quoteProjection(key, "other-photo").pending : undefined,
-              photoInput("Keep this photo", [
+              photoInput(quoted ? "Keep the valid quote" : "Keep the direct photo", [
                 {
                   path: quoted ? "/tmp/valid.png" : "/tmp/direct.png",
                   contentType: "image/png",
@@ -1680,6 +1680,7 @@ describe("runPreparedReply media-only handling", () => {
         sources,
         kind === "collect" ? "collect" : "followup",
       );
+      expect(submitted.prompt).toContain("Describe this");
       expect(submitted.images).toEqual(
         kind === "collect"
           ? [
@@ -1692,6 +1693,8 @@ describe("runPreparedReply media-only handling", () => {
         JSON.stringify({ prompt: submitted.prompt, media: submitted.media, recorded }),
       ).not.toContain("quoted.png");
       if (kind === "collect") {
+        expect(submitted.prompt).toContain("Keep the direct photo");
+        expect(submitted.prompt).toContain("Keep the valid quote");
         expect(recorded).toHaveProperty("__openclaw.media", [
           expect.objectContaining({ path: "/tmp/direct.png" }),
           expect.objectContaining({ path: "/tmp/valid.png" }),

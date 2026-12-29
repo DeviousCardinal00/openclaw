@@ -180,7 +180,6 @@ export function bindQueuedQuotedMediaRefresh(
   ) {
     return;
   }
-  const refresh = source.refreshQueuedMessage;
   const runtime = {
     media: source.media ?? [],
     images: source.images ?? [],
@@ -189,13 +188,10 @@ export function bindQueuedQuotedMediaRefresh(
     },
   };
   const persistedLayout = params.input.mediaImageLayout;
-  let previous: { prompt: string; original: string } | undefined;
   source.refreshQueuedMessage = async (prompt) => {
     const snapshot = target.snapshot?.();
-    const original = prompt === previous?.prompt ? previous.original : prompt;
-    const edit = await refresh?.(original);
     if (snapshot?.body !== null || recorder.hasPersisted() || recorder.getPendingInputMessage?.()) {
-      return edit;
+      return undefined;
     }
     const attachments = omitQuotedMedia(
       runtime.media,
@@ -217,20 +213,15 @@ export function bindQueuedQuotedMediaRefresh(
         ? [note, text.slice(prefix.length)].filter(Boolean).join("\n")
         : text;
     };
-    const nextPrompt = replaceNote(edit?.prompt ?? prompt);
-    const transcriptPrompt = replaceNote(
-      edit?.transcriptPrompt ?? source.transcriptPrompt ?? prompt,
-    );
+    const nextPrompt = replaceNote(prompt);
+    const transcriptPrompt = replaceNote(source.transcriptPrompt ?? prompt);
     const text = recorder.message?.content;
     recorder.replaceTextBeforePersistence?.(
       typeof text === "string" ? text : (params.input.text ?? ""),
     );
     const message = await recorder.resolveMessage();
     if (!message) {
-      return edit;
-    }
-    if (edit) {
-      previous = { prompt: nextPrompt, original };
+      return undefined;
     }
     Object.assign(source, attachments, { prompt: nextPrompt, transcriptPrompt });
     return { prompt: nextPrompt, transcriptPrompt, message, attachments };
