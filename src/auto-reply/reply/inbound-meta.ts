@@ -21,6 +21,7 @@ import type { TemplateContext } from "../templating.js";
 import {
   formatContextJson,
   formatContextJsonBlock,
+  neutralizeMarkdownFences,
   selectInboundHistoryContext,
 } from "./channel-prompt-context.js";
 import { resolvePromptHistoryLimit } from "./history-limit.js";
@@ -688,12 +689,29 @@ export function buildInboundUserContext(
       sender_label: replyToSender,
       is_quote: ctx.ReplyToIsQuote === true ? true : undefined,
     };
-    const formatReply = (body?: string, quotedContext?: typeof replyToStructuredContext) =>
-      formatContextJsonBlock(label, {
-        ...metadata,
-        body: body || undefined,
-        structured_context: quotedContext?.length ? quotedContext : undefined,
-      });
+    const formatReply = (body?: string, quotedContext?: typeof replyToStructuredContext) => {
+      const structuredContext: NonNullable<typeof quotedContext> = [];
+      const imageDescriptions: string[] = [];
+      for (const entry of quotedContext ?? []) {
+        if (
+          entry.source === "openclaw" &&
+          entry.type === "image-understanding" &&
+          typeof entry.payload.text === "string"
+        ) {
+          imageDescriptions.push(neutralizeMarkdownFences(entry.payload.text));
+        } else {
+          structuredContext.push(entry);
+        }
+      }
+      return [
+        formatContextJsonBlock(label, {
+          ...metadata,
+          body: body || undefined,
+          structured_context: structuredContext.length ? structuredContext : undefined,
+        }),
+        ...imageDescriptions,
+      ].join("\n\n");
+    };
     const original = formatReply(replyToBody, replyToStructuredContext);
     const target = pending?.replyTarget;
     if (

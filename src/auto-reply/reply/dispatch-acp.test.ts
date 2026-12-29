@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import type { AcpElicitationHandler } from "@openclaw/acp-core/runtime/types";
@@ -34,12 +35,14 @@ import {
 } from "../../infra/outbound/deliver-types.js";
 import type { SessionBindingRecord } from "../../infra/outbound/session-binding-service.js";
 import type { ApplyMediaUnderstandingResult } from "../../media-understanding/apply.js";
+import type { MediaUnderstandingProvider } from "../../media-understanding/provider-types.js";
 import type { MediaAttachment } from "../../media-understanding/types.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
 import { withFetchPreconnect } from "../../test-utils/fetch-mock.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import type { ReplyDispatchRun } from "../get-reply-options.types.js";
 import { getReplyPayloadMetadata, setReplyPayloadMetadata } from "../reply-payload.js";
+import type { MsgContext } from "../templating.js";
 import type { ReplyPayload } from "../types.js";
 import { expectAcpSessionParticipantInput } from "./dispatch-acp.participant.test-support.js";
 import { runDispatch } from "./dispatch-acp.test-support.js";
@@ -124,7 +127,11 @@ const ttsCapabilityMocks = vi.hoisted(() => ({ captionedFinalText: false }));
 const mediaUnderstandingMocks = vi.hoisted(() => ({
   attachmentRoots: vi.fn<(roots: readonly string[] | undefined) => void>(),
   applyMediaUnderstanding: vi.fn<
-    (_params: unknown) => Promise<ApplyMediaUnderstandingResult | undefined>
+    (
+      _params: Parameters<
+        typeof import("../../media-understanding/apply.js").applyMediaUnderstanding
+      >[0],
+    ) => Promise<ApplyMediaUnderstandingResult | undefined>
   >(async () => undefined),
 }));
 
@@ -1148,6 +1155,103 @@ describe("tryDispatchAcpReplyCore", () => {
     expect(runTurnCall().text).toContain("message earlier-1");
     expect(runTurnCall().text).not.toContain("message earlier-0");
     expect(String(runTurnCall().text)).not.toContain(historyPath);
+  });
+
+  it("preserves valid quoted-photo analysis at ACP submission", async () => {
+    await withOpenClawTestState(
+      { prefix: "wa-valid-photo-", env: { OPENAI_API_KEY: "test-openai-key" } },
+      async (state) => {
+        const question = "Compare the quoted bicycle with my direct photo.";
+        const directPath = state.statePath("media", "inbound", "direct.png");
+        const quotedPath = state.statePath("media", "inbound", "quoted.png");
+        await fs.mkdir(path.dirname(directPath), { recursive: true });
+        await fs.writeFile(directPath, ACP_PNG_IMAGE_BYTES);
+        await fs.writeFile(quotedPath, ACP_PNG_IMAGE_BYTES);
+        await fs.mkdir(state.agentDir("codex-acp"), { recursive: true });
+        acpAttachmentBuffers.set(directPath, ACP_PNG_IMAGE_BYTES);
+        acpAttachmentBuffers.set(quotedPath, ACP_PNG_IMAGE_BYTES);
+        const describeImage = vi.fn<NonNullable<MediaUnderstandingProvider["describeImage"]>>(
+          async ({ fileName }) => ({
+            text:
+              fileName === "quoted.png"
+                ? "A blue bicycle with a brass bell"
+                : "A red direct-image umbrella",
+          }),
+        );
+        const realApply = await vi.importActual<
+          typeof import("../../media-understanding/apply.js")
+        >("../../media-understanding/apply.js");
+        mediaUnderstandingMocks.applyMediaUnderstanding.mockImplementationOnce((params) =>
+          realApply.applyMediaUnderstanding({
+            ...params,
+            providers: { openai: { id: "openai", capabilities: ["image"], describeImage } },
+          }),
+        );
+        const media: NonNullable<MsgContext["media"]> = [
+          { path: directPath, contentType: "image/png" },
+          {
+            path: quotedPath,
+            contentType: "image/png",
+            source: "quote",
+            messageId: "photo-valid",
+          },
+        ];
+        const ctx = buildTestCtx({
+          Provider: "whatsapp",
+          Surface: "whatsapp",
+          ChatType: "group",
+          SessionKey: sessionKey,
+          Body: question,
+          BodyForAgent: question,
+          RawBody: question,
+          CommandBody: question,
+          media,
+          ReplyToId: "photo-valid",
+          ReplyToSender: "Alice",
+          ReplyToBody: "Original photo caption",
+        });
+        await runDispatch({
+          bodyForAgent: question,
+          ctx,
+          cfg: createAcpTestConfig({
+            agents: {
+              entries: {
+                "codex-acp": {
+                  agentDir: state.agentDir("codex-acp"),
+                  workspace: state.workspaceDir,
+                },
+              },
+            },
+            tools: {
+              media: {
+                models: [{ provider: "openai", model: "gpt-5.4", capabilities: ["image"] }],
+                audio: { enabled: false },
+                video: { enabled: false },
+                image: {
+                  enabled: true,
+                  maxChars: 3000,
+                  attachments: { mode: "all", maxAttachments: 2 },
+                },
+              },
+            },
+          }),
+        });
+        expect(describeImage).toHaveBeenCalledTimes(2);
+        expect(ctx.MediaUnderstanding).toContainEqual(
+          expect.objectContaining({
+            kind: "image.description",
+            attachmentIndex: 1,
+            text: "A blue bicycle with a brass bell",
+          }),
+        );
+        expect(managerMocks.runTurn).toHaveBeenCalledOnce();
+        const submitted = runTurnCall();
+        expect(submitted.text).toContain(question);
+        expect(submitted.text).toContain("A red direct-image umbrella");
+        expect(submitted.text).toContain("A blue bicycle with a brass bell");
+        expect(submitted.attachments).toBeUndefined();
+      },
+    );
   });
 
   it("omits described images while retaining first-read undescribed attachment bytes", async () => {

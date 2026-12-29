@@ -545,7 +545,17 @@ export async function tryDispatchAcpReplyCore(
       }
     }
 
-    const promptText = params.ctx.agentText.trim();
+    const quotedImageDescriptions =
+      params.ctx.ReplyToStructuredContext?.flatMap((entry) =>
+        entry.source === "openclaw" &&
+        entry.type === "image-understanding" &&
+        typeof entry.payload.text === "string"
+          ? [entry.payload.text]
+          : [],
+      ) ?? [];
+    const promptText = [params.ctx.agentText.trim(), ...quotedImageDescriptions]
+      .filter(Boolean)
+      .join("\n\n");
     const describedImageIndexes = collectDescribedImageAttachmentIndexes(params.ctx);
     const recentHistoryStart =
       resolvedTurnAttachments.attachments.length -

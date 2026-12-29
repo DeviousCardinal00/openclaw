@@ -503,8 +503,11 @@ describe("applyMediaUnderstanding", () => {
   it.each(["description", "failed notice"] as const)(
     "keeps a quoted image's %s with its editable WhatsApp reply target",
     async (outcome) => {
+      const descriptionTail = " The bicycle has a brass bell.";
+      const description =
+        "A blue bicycle. ".repeat(160).slice(0, 2500 - descriptionTail.length) + descriptionTail;
       const generated =
-        outcome === "description" ? "A blue bicycle" : "[Image attachment could not be analyzed]";
+        outcome === "description" ? description : "[Image attachment could not be analyzed]";
       const authored = `Keep this literal: ${generated}`;
       const sender = { jid: "15550002222@s.whatsapp.net", label: "Alice" };
       const quote = {
@@ -540,13 +543,13 @@ describe("applyMediaUnderstanding", () => {
           if (outcome === "failed notice") {
             throw new Error("Image analysis failed");
           }
-          return { text: "A blue bicycle" };
+          return { text: description };
         },
       );
       await applyMediaUnderstanding({
         ctx,
         cfg: configuredMedia([{ provider: "openai", model: "gpt-5.4", capabilities: ["image"] }], {
-          image: { enabled: true, attachments: { mode: "all", maxAttachments: 2 } },
+          image: { enabled: true, maxChars: 3000, attachments: { mode: "all", maxAttachments: 2 } },
         }),
         agentDir: suiteTempMediaRootDir,
         providers: imageProviders(describeImage),
@@ -559,7 +562,7 @@ describe("applyMediaUnderstanding", () => {
           expect.objectContaining({
             kind: "image.description",
             attachmentIndex: 1,
-            text: "A blue bicycle",
+            text: description,
           }),
         );
       }
