@@ -3,6 +3,8 @@ export type UsageWindow = {
   groupLabel?: string;
   usedPercent: number;
   resetAt?: number;
+  durationMs?: number;
+  observedAt?: number;
 };
 
 export type ProviderUsageBilling =

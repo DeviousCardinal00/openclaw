@@ -51,8 +51,20 @@ describe("fetchClaudeUsage", () => {
       },
     });
     expect(result.windows).toEqual([
-      { label: "5h", usedPercent: 0, resetAt: undefined },
-      { label: "Week", usedPercent: 100, resetAt: Date.parse(reset) },
+      {
+        label: "5h",
+        usedPercent: 0,
+        resetAt: undefined,
+        durationMs: 18_000_000,
+        observedAt: expect.any(Number),
+      },
+      {
+        label: "Week",
+        usedPercent: 100,
+        resetAt: Date.parse(reset),
+        durationMs: 604_800_000,
+        observedAt: expect.any(Number),
+      },
       { label: "Sonnet", usedPercent: 67 },
       { label: "Fable", usedPercent: 27, resetAt: Date.parse(reset) },
       { label: "Zero", usedPercent: 0, resetAt: undefined },
@@ -148,7 +160,13 @@ describe("fetchClaudeUsage", () => {
     const result = await run(fetch);
     expect(result.error).toBeUndefined();
     expect(result.windows).toEqual([
-      { label: "5h", usedPercent: 12, resetAt: undefined },
+      {
+        label: "5h",
+        usedPercent: 12,
+        resetAt: undefined,
+        durationMs: 18_000_000,
+        observedAt: expect.any(Number),
+      },
       { label: "Extra usage", usedPercent: 30, resetAt: undefined },
       { label: "Extra usage", usedPercent: 25 },
     ]);

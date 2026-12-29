@@ -92,6 +92,7 @@ export async function handleCodexAccountUsage({
       }
       const snapshot = buildCodexAppServerUsageSnapshot(usage.rateLimits, {
         accountDetails: true,
+        observedAt: usage.observedAt,
       });
       respond(true, { updatedAt: Date.now(), providers: [snapshot] });
     };

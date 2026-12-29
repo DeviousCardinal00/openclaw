@@ -558,9 +558,11 @@ describe("requestCodexAppServerJson sandbox guard", () => {
 
   it("reads usage and account identity across a wall-clock jump", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
+    let readAt = 0;
     const request = vi.fn(async (method: string) => {
       if (method === "account/rateLimits/read") {
         vi.setSystemTime(Date.now() + 300_100);
+        readAt = Date.now();
         return { rateLimitsByLimitId: { codex: { limitId: "codex" } } };
       }
       return {
@@ -569,14 +571,14 @@ describe("requestCodexAppServerJson sandbox guard", () => {
     });
     const { closeAndWait } = isolatedClient(request);
 
-    await expect(
-      readCodexAppServerUsage({
-        timeoutMs: 3_500,
-        authProfileId: "openai:test",
-      }),
-    ).resolves.toEqual({
+    const usage = await readCodexAppServerUsage({
+      timeoutMs: 3_500,
+      authProfileId: "openai:test",
+    });
+    expect(usage).toEqual({
       rateLimits: { rateLimitsByLimitId: { codex: { limitId: "codex" } } },
       accountEmail: "codex-account@example.com",
+      observedAt: readAt,
     });
     expect(shared.isolated.mock.calls[0]?.[0].authProfileId).toBe("openai:test");
     expect(shared.isolated).toHaveBeenCalledOnce();

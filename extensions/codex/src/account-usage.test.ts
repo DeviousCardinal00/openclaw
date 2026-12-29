@@ -13,8 +13,9 @@ vi.mock("openclaw/plugin-sdk/provider-auth-runtime", async (importOriginal) => (
 }));
 vi.mock("./app-server/request.js", () => ({ readCodexAppServerUsage: vi.fn() }));
 
-function usage(usedPercent: number) {
+function usage(usedPercent: number, observedAt?: number) {
   return {
+    ...(observedAt ? { observedAt } : {}),
     rateLimits: {
       rateLimits: {
         limitId: "codex",
@@ -79,11 +80,11 @@ describe("codex.accountUsage", () => {
       }
       expect(prepared.store).not.toBe(store);
       options.assertCurrent?.();
-      return usage(prepared.profileId === "openai:alex" ? 11 : 72);
+      return prepared.profileId === "openai:alex" ? usage(11) : usage(72, 1_799_990_000_000);
     });
-    for (const [profileId, usedPercent] of [
-      ["openai:alex", 11],
-      ["openai:blair", 72],
+    for (const [profileId, usedPercent, observed] of [
+      ["openai:alex", 11, {}],
+      ["openai:blair", 72, { observedAt: 1_799_990_000_000 }],
     ] as const) {
       const respond = await request({ agentId: "work", profileId });
       expect(respond).toHaveBeenCalledWith(
@@ -92,7 +93,15 @@ describe("codex.accountUsage", () => {
           providers: [
             expect.objectContaining({
               provider: "openai",
-              windows: [{ label: "5h", usedPercent, resetAt: 1_800_000_000_000 }],
+              windows: [
+                {
+                  label: "5h",
+                  usedPercent,
+                  resetAt: 1_800_000_000_000,
+                  durationMs: 18_000_000,
+                  ...observed,
+                },
+              ],
             }),
           ],
         }),

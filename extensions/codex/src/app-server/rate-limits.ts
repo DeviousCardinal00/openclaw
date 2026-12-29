@@ -285,13 +285,13 @@ function summarizeRateLimitUsage(
 
 export function buildCodexAppServerUsageSnapshot(
   value: unknown,
-  options: { accountDetails?: boolean } = {},
+  options: { accountDetails?: boolean; observedAt?: number } = {},
 ): ProviderUsageSnapshot {
   const snapshots = collectCodexRateLimitSnapshots(value);
   const snapshot = snapshots.find(isCodexLimitSnapshot) ?? snapshots[0];
   const entries = snapshot ? readWindowEntries(snapshot) : [];
   const windows = entries
-    .map((entry) => readProviderUsageWindow(entry, entries))
+    .map((entry) => readProviderUsageWindow(entry, entries, options.observedAt))
     .filter((window): window is UsageWindow => Boolean(window));
   const summary = reserveUsageNotice(snapshots);
   const result: ProviderUsageSnapshot = {
@@ -309,7 +309,7 @@ export function buildCodexAppServerUsageSnapshot(
       }
       const extraEntries = readWindowEntries(extra);
       for (const entry of extraEntries) {
-        const window = readProviderUsageWindow(entry, extraEntries);
+        const window = readProviderUsageWindow(entry, extraEntries, options.observedAt);
         if (window) {
           windows.push({ ...window, groupLabel: formatLimitLabel(extra) });
         }
@@ -459,15 +459,22 @@ function isCodexLimitSnapshot(snapshot: RateLimitSnapshot): boolean {
 function readProviderUsageWindow(
   entry: RateLimitWindowEntry,
   entries: RateLimitWindowEntry[],
+  observedAt: number | undefined,
 ): UsageWindow | undefined {
   const { window } = entry;
   if (window.usedPercent === undefined && window.resetsAtMs <= 0) {
     return undefined;
   }
+  const label = formatProviderUsageWindowLabel(entry, entries);
+  const minutes =
+    label === "Week" && window.windowDurationMins === DAY_WINDOW_MINUTES
+      ? WEEKLY_WINDOW_MINUTES
+      : window.windowDurationMins;
   return {
-    label: formatProviderUsageWindowLabel(entry, entries),
+    label,
     usedPercent: clampPercent(window.usedPercent ?? 0),
     resetAt: window.resetsAtMs > 0 ? window.resetsAtMs : undefined,
+    ...(minutes ? { durationMs: minutes * 60_000, ...(observedAt ? { observedAt } : {}) } : {}),
   };
 }
 

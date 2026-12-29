@@ -248,7 +248,7 @@ export async function readCodexAppServerUsage(
     | "authRequirement"
     | "assertCurrent"
   > & { timeoutMs: number; authProfileId?: string },
-): Promise<{ rateLimits: JsonValue; accountEmail?: string }> {
+): Promise<{ rateLimits: JsonValue; accountEmail?: string; observedAt?: number }> {
   const deadline = performance.now() + options.timeoutMs;
   options.signal?.throwIfAborted();
   options.assertCurrent?.();
@@ -288,8 +288,9 @@ export async function readCodexAppServerUsage(
     },
     async (request) => {
       const rateLimits = await request<JsonValue>({ method: "account/rateLimits/read" });
+      const observedAt = Date.now();
       const accountEmail = await readCodexAccountEmailBestEffort(request, deadline);
-      return { rateLimits, ...(accountEmail ? { accountEmail } : {}) };
+      return { rateLimits, observedAt, ...(accountEmail ? { accountEmail } : {}) };
     },
   );
 }

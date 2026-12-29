@@ -9,6 +9,8 @@ type QuotaLimitSummary = {
   label: string;
   usedPercent: number;
   resetAt?: number;
+  durationMs?: number;
+  observedAt?: number;
 };
 
 type QuotaBudgetSummary = {

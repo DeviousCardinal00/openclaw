@@ -28,26 +28,26 @@ function usageContext(
 describe("Codex app-server provider usage", () => {
   it("contributes OpenAI usage windows for the synthetic app-server credential", async () => {
     const signal = new AbortController().signal;
-    readUsage.mockResolvedValue({
-      rateLimits: {
-        rateLimitsByLimitId: {
-          codex: {
-            limitId: "codex",
-            primary: {
-              usedPercent: 9,
-              windowDurationMins: 300,
-              resetsAt: 1_700_003_600,
-            },
+    const rateLimits = {
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          primary: {
+            usedPercent: 9,
+            windowDurationMins: 300,
+            resetsAt: 1_700_003_600,
           },
         },
       },
-      accountEmail: "codex-account@example.com",
-    });
+    };
+    readUsage.mockResolvedValue({ rateLimits, accountEmail: "codex-account@example.com" });
 
     await expect(fetchCodexAppServerUsageSnapshot(usageContext({ signal }))).resolves.toEqual({
       provider: "openai",
       displayName: "OpenAI",
-      windows: [{ label: "5h", usedPercent: 9, resetAt: 1_700_003_600_000 }],
+      windows: [
+        { label: "5h", usedPercent: 9, resetAt: 1_700_003_600_000, durationMs: 18_000_000 },
+      ],
       plan: undefined,
       accountEmail: "codex-account@example.com",
     });
@@ -61,6 +61,18 @@ describe("Codex app-server provider usage", () => {
         commandSource: "managed",
       }),
     });
+
+    readUsage.mockResolvedValue({ rateLimits, observedAt: 1_700_000_000_000 });
+    const live = await fetchCodexAppServerUsageSnapshot(usageContext({ signal }));
+    expect(live?.windows).toEqual([
+      {
+        label: "5h",
+        usedPercent: 9,
+        resetAt: 1_700_003_600_000,
+        durationMs: 18_000_000,
+        observedAt: 1_700_000_000_000,
+      },
+    ]);
   });
 
   it("ignores ordinary OpenAI credentials", async () => {

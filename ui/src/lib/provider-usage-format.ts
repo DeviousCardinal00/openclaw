@@ -26,3 +26,35 @@ export function resetText(window: Pick<UsageWindow, "resetAt">): {
           : undefined,
   };
 }
+
+type ForecastWindow = Pick<UsageWindow, "usedPercent" | "resetAt" | "durationMs" | "observedAt">;
+
+function runsOutAt(window: ForecastWindow, now = Date.now()): number | undefined {
+  const { usedPercent, resetAt, durationMs, observedAt } = window;
+  if (!resetAt || !durationMs || !observedAt || !(usedPercent > 0) || usedPercent >= 100) {
+    return undefined;
+  }
+  const elapsed = observedAt - (resetAt - durationMs);
+  if (!(elapsed >= Math.max(durationUnitMs.hour, durationMs / 10)) || elapsed > durationMs) {
+    return undefined;
+  }
+  const at = observedAt + ((100 - usedPercent) / usedPercent) * elapsed;
+  return at > now && at < resetAt ? at : undefined;
+}
+
+export function runsOutText(window: ForecastWindow, now = Date.now()): string | undefined {
+  const at = runsOutAt(window, now);
+  if (at === undefined) {
+    return undefined;
+  }
+  const sameDay = new Date(at).toDateString() === new Date(now).toDateString();
+  return formatDateTimeMs(at, {
+    ...(sameDay
+      ? {}
+      : at - now < 6 * durationUnitMs.day
+        ? { weekday: "short" }
+        : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
