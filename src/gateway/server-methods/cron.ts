@@ -625,6 +625,7 @@ export const cronHandlers: GatewayRequestHandlers = {
       if (
         sharedOffer &&
         (patch.state !== undefined ||
+          nextJob.lifetime !== currentJob.lifetime ||
           operatorSourceExecutionRevision !== resolveCronOperatorExecutionRevision(currentJob))
       ) {
         throw new TypeError(

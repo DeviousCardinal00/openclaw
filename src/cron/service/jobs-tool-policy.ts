@@ -82,6 +82,7 @@ export function resolveCronJobRunRevision(job: CronStoredJob): string {
   const {
     operatorSource: _operatorSource,
     description: _description,
+    lifetime: _lifetime,
     displayName: _displayName,
     ...definition
   } = job;

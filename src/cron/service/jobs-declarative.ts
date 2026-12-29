@@ -24,6 +24,7 @@ export function declarativeFields(job: CronStoredJob, includeEnabled: boolean) {
   const { operatorSource } = job;
   return {
     pluginCommand: job.pluginCommand,
+    lifetime: job.lifetime,
     schedule: job.schedule,
     streamSandbox: job.streamSandbox,
     streamOperatorSource: job.streamOperatorSource,
