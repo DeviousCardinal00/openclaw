@@ -39,6 +39,12 @@ it("prompt call shapes match the knowledge tool schemas", () => {
   }
 });
 
+it("asks to recheck a file-sourced claim only when knowledge_record can open it", () => {
+  const recheck = "knowledge_record({ id, includeEvidence: true }) for its quote";
+  expect(prompt(["knowledge_grep", "knowledge_record"])).toContain(recheck);
+  expect(prompt(["knowledge_grep"])).not.toContain(recheck);
+});
+
 it("prompt shows each call shape only with its tool", () => {
   expect(prompt(["knowledge_grep"])).not.toMatch(/knowledge_(lookup|remember)\(/u);
   expect(prompt(["knowledge_lookup"])).toMatch(/knowledge_lookup\(\{ query \}\)/u);
