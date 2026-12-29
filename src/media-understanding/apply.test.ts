@@ -548,6 +548,7 @@ describe("applyMediaUnderstanding", () => {
         cfg: configuredMedia([{ provider: "openai", model: "gpt-5.4", capabilities: ["image"] }], {
           image: { enabled: true, attachments: { mode: "all", maxAttachments: 2 } },
         }),
+        agentDir: suiteTempMediaRootDir,
         providers: imageProviders(describeImage),
       });
       expect(describeImage).toHaveBeenCalledWith(
