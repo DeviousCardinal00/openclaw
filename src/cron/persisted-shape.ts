@@ -18,6 +18,7 @@ import { parseCronStreamSandboxTarget } from "./stream-sandbox-target.js";
 import type { CronJobState } from "./types.js";
 
 const CRON_STATE_TIMESTAMP_FIELDS = [
+  "retiredAtMs",
   "nextRunAtMs",
   "scheduleActivatedAtMs",
   "startupCatchupAtMs",

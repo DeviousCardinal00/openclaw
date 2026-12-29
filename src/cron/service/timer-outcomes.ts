@@ -286,7 +286,7 @@ export function applyJobResult(
     !result.hadPotentialSideEffects
       ? resolveCronRestartRetryAtMs(job, result.startedAt, result.endedAt)
       : undefined;
-  const shouldDelete =
+  const completedOneShot =
     ownsSchedule &&
     isOneShotSchedule &&
     (job.schedule.kind !== "on-exit" ||
@@ -295,8 +295,9 @@ export function applyJobResult(
     !preserveOneShotSchedule &&
     !oneShotNextCheck &&
     !result.hasNoticeOverflow &&
-    job.deleteAfterRun === true &&
     completionStatus === "succeeded";
+  const shouldDelete =
+    completedOneShot && job.lifetime === undefined && job.deleteAfterRun === true;
   let terminalOneShot = false;
   let pendingTransientRetry = false;
   const applyReplaySchedule = () => {
@@ -395,12 +396,25 @@ export function applyJobResult(
         : permanentFailure?.recovery === "occurrence" ||
           (isRecurringTimeSchedule(job.schedule) && permanentFailure?.recovery === "schedule");
     if (
-      stopsAfterRun &&
-      (job.schedule.kind !== "at" || preserveOneShotSchedule) &&
-      isJobEnabled(job)
+      completedOneShot &&
+      job.lifetime !== undefined &&
+      opts.replaySchedule?.nextRunAtMs === undefined
     ) {
       job.enabled = false;
       job.state.nextRunAtMs = undefined;
+      if (job.lifetime === "temporary") {
+        job.state.retiredAtMs = result.endedAt;
+      }
+    } else if (
+      stopsAfterRun &&
+      (job.schedule.kind !== "at" || preserveOneShotSchedule) &&
+      (isJobEnabled(job) || (job.lifetime === "temporary" && job.state.retiredAtMs === undefined))
+    ) {
+      job.enabled = false;
+      job.state.nextRunAtMs = undefined;
+      if (job.lifetime === "temporary") {
+        job.state.retiredAtMs = result.endedAt;
+      }
       opts.deferredNotifications.push({
         kind: "auto-disabled",
         skipRepairAfterPost: true,
