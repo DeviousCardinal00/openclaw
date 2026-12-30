@@ -29,6 +29,7 @@ type CronJobMutationOptions = Pick<
   scheduledToolPolicy?: CronScheduledToolPolicy | null;
   bindSourceConversation?: NonNullable<CronStoredJob["sourceConversation"]>;
   watchedCommandExited?: true;
+  retireTemporary?: true;
   offerOwnerProfileId?: string | null;
   expectedOfferedOwner?: string;
   requireOwnerReauthorization?: true;
